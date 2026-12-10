@@ -1,5 +1,6 @@
 import { Renderer, cap, newPose, viewport } from "/renderer.js";
 import { gestureAt, introAt, idleBlink } from "/performance.js";
+import { trackingControls } from "/tracking.js";
 
 const get = id => document.getElementById(id);
 const screen = get("portrait"), overlay = get("overlay"), pen = overlay.getContext("2d");
@@ -21,6 +22,17 @@ let model, frameView, selected = "", loadCounter = 0, performance;
 let reference = "", pendingFile, originalURL, imageRunning = false, voiceSample = "", speech, speechReady;
 let edit = true, close = false, elapsed = 0, prevTime = 0, velocity = 0, tail = 0;
 let demo = { name: "", elapsed: 0 }, pointer = null, needsDraw = true;
+const tracker = trackingControls(get,{
+  prepare:()=>{
+    if (!model || pendingFile) return false;
+    showOriginal(false);
+    setMode(false);
+    get("follow").checked=false;
+    return true;
+  },
+  frame:value=>{close=value;setPressed("crop",close);needsDraw=true;},
+  neutral
+});
 
 function announce(text, error = false) {
   get("status").textContent = text;
@@ -75,6 +87,7 @@ const setPressed = (id, value) => get(id).setAttribute("aria-pressed", value ? "
 const labels = { face:"脸底", neck:"脖子", hair:"发束", eye:"眼睛", iris:"虹膜", mouth:"嘴部",
   brow:"眉毛", ear:"耳朵", earring:"耳饰", glasses:"眼镜", feature:"五官", body:"身体", credit:"署名",
   decoration:"装饰", background:"背景", unclassified:"未识别" };
+Object.assign(labels,{arm:"手臂",upper_arm:"上臂",forearm:"前臂",hand:"手掌"});
 
 function chooseAnchor(key) {
   selected = key;
@@ -125,6 +138,12 @@ function showLayers() {
     line.textContent = `中性脸部像素差 ${report.neutralFaceDifference}/255${report.reviewRequired ? " · 请对照原画检查" : ""}`;
     diagnostic.append(line);
   }
+  if (report.armNote) {
+    const line = document.createElement("p");
+    line.textContent=report.armNote;
+    diagnostic.append(line);
+    diagnostic.parentElement.open=true;
+  }
   get("layer-list").replaceChildren(...model.layers.map(part => {
     const item = document.createElement("li");
     item.textContent = `${part.name} · ${labels[part.role] ?? part.role}`;
@@ -154,6 +173,7 @@ function renderAnchors() {
 }
 
 function setMode(isEdit) {
+  if (isEdit) tracker.stop();
   edit = isEdit;
   setPressed("mode-edit", edit);
   setPressed("mode-play", !edit);
@@ -192,7 +212,10 @@ async function load(obtain, sample = null, source = "自动绑定完成", play =
     const textures = await renderer.prepare(candidate);
     if (ticket !== loadCounter) return;
     renderer.activate(candidate,textures);
+    tracker.stop();
     model = candidate;
+    tracker.modelChanged(model);
+    get("arm-check").hidden = !["L","R"].some(side => Boolean(model.anchors["wrist_"+side]));
     if (sample) drafts.set(sample.id,model);
     markSample(sample?.id || "");
     reference = sample?.reference ? `/api/sample-media/${sample.id}/reference` : "";
@@ -219,7 +242,8 @@ async function load(obtain, sample = null, source = "自动绑定完成", play =
     showLayers();
     setMode(!play);
     if (play && !reduced) demo = {name:"greet",elapsed:0};
-    const review = model.report?.reviewRequired ? " · 可对照原画校准锚点" : "";
+    const review = model.report?.armNote ? " · 手臂批次见导入检查"
+      : model.report?.reviewRequired ? " · 可对照原画校准锚点" : "";
     announce(`${source} · ${model.layers.length} 层 · ${Object.keys(model.anchors).length} 个锚点${review}`);
   } catch(error) {
     if (ticket === loadCounter) announce(error.message, true);
@@ -266,7 +290,7 @@ async function chooseImage(file) {
   get("run-image").disabled = !settings.enabled;
   get("cancel-image").disabled = false;
   get("upload-note").textContent = settings.enabled
-    ? "开始后会把立绘发送给 Google Nano Banana 3，最多调用 3 次并按 API 计费。"
+    ? "开始会把立绘发送给 Google Nano Banana 3。拆面部使用 3 次请求，加入手臂使用 4 次，按 API 计费。"
     : "已在本机预览原画。启用 Gemini 后即可拆件。";
   announce(`${file.name} · ${settings.enabled ? "等待开始拆件" : "本机原画预览"}`);
 }
@@ -293,9 +317,10 @@ get("run-image").onclick = async () => {
   imageRunning = get("run-image").disabled = get("cancel-image").disabled = true;
   try {
     const {job} = await jsonResponse(await fetch("/api/image-import", {
-      method:"POST", headers:{"Content-Type":"application/octet-stream", "X-File-Name":encodeURIComponent(file.name)}, body:file
+      method:"POST", headers:{"Content-Type":"application/octet-stream", "X-File-Name":encodeURIComponent(file.name),
+                              "X-Bind-Arms":get("split-arms").checked ? "1" : "0"}, body:file
     }));
-    const deadline = Date.now() + 18*60_000;
+    const deadline = Date.now() + 24*60_000;
     while (Date.now() < deadline) {
       const result = await jsonResponse(await fetch(`/api/image-jobs/${job}`));
       if (ticket !== loadCounter) return;
@@ -391,6 +416,11 @@ function playGesture(name) {
   demo = { name, elapsed: 0 };
 }
 for (const name of ["greet", "listen", "laugh", "blink"]) get(name).onclick = () => playGesture(name);
+get("arm-check").onclick = () => {
+  playGesture("arm-check");
+  close=false;
+  setPressed("crop",false);
+};
 for (const id of controls) get(id).oninput = () => {
   get(id + "-out").textContent = get(id).value;
   voice.pause();
@@ -481,7 +511,7 @@ function drawOverlay(layers, view, ratio) {
     pen.strokeStyle = "#2e83a882";
     pen.lineWidth = ratio;
     for (const part of layers) {
-      if (!["face","neck","hair"].includes(part.role)) continue;
+      if (!["face","neck","hair","arm","upper_arm","forearm","hand"].includes(part.role)) continue;
       pen.beginPath();
       for (let i = 0; i < part.indices.length; i += 3) {
         const a = part.indices[i]*4,b = part.indices[i+1]*4,c = part.indices[i+2]*4;
@@ -514,9 +544,48 @@ function drawOverlay(layers, view, ratio) {
   }
 }
 
-function targetPose(dt) {
+function trackPose(now,dt) {
+  const {face,body}=tracker.update(now);
+  for (const key of ["yaw","pitch","roll","blinkL","blinkR","gaze","gazeY","brow","smile","jaw"]) {
+    const rate=key.startsWith("blink") ? 45 : key === "jaw" ? 28 : 17;
+    pose[key] = approach(pose[key] ?? 0,face?.[key] ?? 0,rate,dt);
+  }
+  pose.blink=0;
+  pose.camera=0;
+  pose.breath=reduced ? 0 : Math.sin(elapsed*1.53)*.55;
+  updateBody(body,dt);
+  updateHair(dt);
+}
+
+function approach(value,target,rate,dt) {
+  return value+(target-value)*(1-Math.exp(-dt*rate));
+}
+
+function updateBody(body,dt) {
+  for (const key of ["bodyX","bodyY","bodyRoll"]) {
+    pose[key]=approach(pose[key],body?.[key] ?? 0,12,dt);
+  }
+  for (const side of ["L","R"]) {
+    const current=pose.arms[side] ??= {upper:0,fore:0,hand:0,lift:0};
+    const target=body?.arms[side];
+    for (const key of ["upper","fore","hand","lift"]) current[key]=approach(current[key],target?.[key] ?? 0,14,dt);
+  }
+}
+
+function updateHair(dt) {
+  const physics=performance?.physics;
+  const moving=pose.yaw+pose.roll*.66-pose.pitch*.35;
+  velocity+=((physics?.stiffness ?? 46)*(moving-tail)-(physics?.damping ?? 8.8)*velocity)*dt;
+  tail+=velocity*dt;
+  pose.hair=cap(moving-tail,-1,1);
+}
+
+function targetPose(dt,now) {
   elapsed += dt;
   if (edit) return;
+  if (tracker.active) {trackPose(now,dt);return;}
+  pose.blinkL=pose.blinkR=null;
+  pose.gazeY=0;
   demo.elapsed += dt;
   const playing = speech && !voice.paused && !voice.ended;
   const acting = !performance ? {} : playing ? introAt(performance, ...speech, voice.currentTime)
@@ -535,10 +604,12 @@ function targetPose(dt) {
     pose[name] = smooth(pose[name],acting[name] ?? 0,12);
   }
   const idle = get("idle").checked && !reduced;
-  const moving = pose.yaw+pose.roll*.66-pose.pitch*.35;
-  velocity += ((physics?.stiffness ?? 46)*(moving-tail)-(physics?.damping ?? 8.8)*velocity)*dt;
-  tail += velocity*dt;
-  pose.hair = cap(moving-tail,-1,1);
+  if (demo.name === "arm-check" && demo.elapsed < 2.8) {
+    const height=Math.sin(Math.PI*Math.min(1,demo.elapsed/2.75))**1.3;
+    const side=model.anchors.wrist_R ? "R" : "L", sign=side === "R" ? -1 : 1;
+    updateBody({arms:{[side]:{upper:sign*height,fore:sign*height*1.92,hand:sign*height*(1.90+Math.sin(demo.elapsed*10)*.19),lift:-.15*height}},bodyRoll:.035*height*sign},dt);
+  } else updateBody(null,dt);
+  updateHair(dt);
   pose.breath = (idle ? Math.sin(elapsed*1.53) : 0) + (acting.breath ?? 0);
   pose.sway = idle ? Math.sin(elapsed*1.07) : 0;
   pose.blink = Math.max(acting.blink ?? 0,idle ? idleBlink(elapsed) : 0);
@@ -561,7 +632,7 @@ function render(now) {
       needsDraw = true;
     }
     if (!edit || needsDraw) {
-      targetPose(dt);
+      targetPose(dt,now);
       frameView = viewport(model, width, height, close);
       if (!edit && !reduced && pose.camera) {
         frameView.s *= 1+pose.camera;

@@ -1,3 +1,5 @@
+import { makeUpperBody } from "/arm-motion.js";
+
 const vertexSource = `#version 300 es
 in vec2 aPosition;
 in vec2 aUV;
@@ -18,10 +20,12 @@ void main(){ color = texture(uTexture, uv); }`;
 export const cap = (n, low, high) => Math.max(low, Math.min(high, n));
 const smooth = (n) => { n = cap(n, 0, 1); return n * n * (3 - 2 * n); };
 const flat = new Set(["background", "credit", "decoration", "unclassified"]);
+const limb = new Set(["arm","upper_arm","forearm","hand"]);
 
 export function newPose() {
   return { yaw: 0, pitch: 0, roll: 0, jaw: 0, blink: 0, breath: 0, hair: 0, sway: 0,
-           gaze: 0, brow: 0, smile: 0, camera: 0 };
+           gaze: 0, gazeY: 0, brow: 0, smile: 0, camera: 0, blinkL:null, blinkR:null,
+           bodyX:0,bodyY:0,bodyRoll:0,arms:{} };
 }
 
 function shaderProgram(gl) {
@@ -70,7 +74,8 @@ function eyeState(states, blink) {
 
 function selectLayers(model, pose) {
   const layers = model.layers;
-  const eyes = {L:eyeState(model.eyeStates.L,pose.blink), R:eyeState(model.eyeStates.R,pose.blink)};
+  const eyes = {L:eyeState(model.eyeStates.L,pose.blinkL ?? pose.blink),
+                R:eyeState(model.eyeStates.R,pose.blinkR ?? pose.blink)};
   const mouthState = pose.jaw > .56 ? "wide" : pose.jaw > .13 ? "half" : "closed";
   const mouth = [mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
     .find(state => model.mouthStates.has(state));
@@ -102,6 +107,9 @@ export function presentation(model, pose) {
   const breathY = pose.breath * faceH * .017;
   const headScale = 1 - .105 * pose.yaw * pose.yaw;
   const jawStates = model.mouthStates.size;
+  const {moveTorso,arm} = makeUpperBody(model,pose);
+  const neckRoot = moveTorso(a.neck.x,a.neck.y);
+  const torsoX = neckRoot[0]-a.neck.x, torsoY = neckRoot[1]-a.neck.y;
   return (layer, x, y) => {
     const role = layer.role, side = layer.side;
     const pin = a[layer.binding?.anchor];
@@ -109,22 +117,25 @@ export function presentation(model, pose) {
       if (role === "decoration") return [x+pose.sway*faceW*.009, y-pose.breath*faceH*.012];
       return [x,y];
     }
+    if (limb.has(role)) {
+      return arm[side] ? arm[side](x,y,role) : moveTorso(x,y);
+    }
     if (role === "body") {
       const weight = smooth((a.torso.y + faceH*.60 - y) / Math.max(faceH*.9, a.torso.y-a.neck.y));
-      return [x+yawDistance*.019*weight, y+breathY*.7*weight+pitchDistance*.018*weight];
+      return moveTorso(x+yawDistance*.019*weight, y+breathY*.7*weight+pitchDistance*.018*weight);
     }
     const neckWeight = role === "neck" ? 1 - smooth((y-neckTop)/(neckBottom-neckTop)) : 1;
     const depth = role === "iris" ? .125 : role === "glasses" ? .112 : role === "hair" ? .054 : .085;
     const eye = role === "eye" || role === "iris" ? (pin || a["eye_" + side]) : null;
     if (eye && (role === "iris" || layer.state === "open")) {
       const eyelid = model.eyeStates[side].has("closed") ? .54 : .78;
-      y = eye.y + (y-eye.y) * (1-eyelid*pose.blink-.14*pose.smile);
+      y = eye.y + (y-eye.y) * (1-eyelid*(pose["blink"+side] ?? pose.blink)-.14*pose.smile);
       if (role === "eye" && !model.irisSides?.has(side)) x += pose.gaze*faceW*.010;
     }
     if (role === "iris") {
       const rel = 1 - cap(Math.abs(x-eye.x) / Math.max(3,faceW*.19), 0, 1)*.50;
       x += (yawDistance*.027 + pose.gaze*faceW*.030)*rel;
-      y += pitchDistance*.010*rel;
+      y += (pitchDistance*.010-pose.gazeY*faceH*.014)*rel;
     }
     if (role === "brow") {
       y -= faceH*(pose.brow*.021 + pose.smile*.008);
@@ -157,11 +168,12 @@ export function presentation(model, pose) {
     const turnX = offsetX*headScale*angleCos - offsetY*angleSin;
     const turnY = offsetX*headScale*angleSin + offsetY*angleCos;
     const perspective = cap(1-Math.abs(x-(faceX+faceW/2))/Math.max(faceW,1), .34, 1);
-    return [
+    const moved = [
       x + (turnX-offsetX + yawDistance*depth*perspective)*neckWeight,
       y + (turnY-offsetY + pitchDistance*.072*perspective + yawDistance*offsetX/faceW*.017)*neckWeight
         + breathY*(.70+.30*neckWeight),
     ];
+    return role === "neck" ? moveTorso(...moved) : [moved[0]+torsoX,moved[1]+torsoY];
   };
 }
 

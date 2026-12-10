@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw
 from psd_tools import PSDImage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from image_to_rig import BATCHES, create, png_data
+from image_to_rig import ARM_BATCH, BATCHES, create, png_data
 from pack_psd import pack_bound_model
 
 
@@ -112,6 +112,32 @@ class ImageRigTest(unittest.TestCase):
         result = create(base64.b64decode(png_data(source)), "测试绘图", send)
         self.assertEqual(len(result["layers"]),12)
         self.assertEqual(result["report"]["neutralFaceDifference"],0)
+
+    def test_fourth_batch_binds_arms_and_falls_back_on_missing_plates(self):
+        source, parts = fixture()
+        arms = {}
+        for side,x in (("L",58),("R",182)):
+            layer = Image.new("RGBA",SIZE)
+            ImageDraw.Draw(layer).ellipse((x-10,180,x+10,262),fill="#8eb7c7")
+            arms["arm_"+side] = layer
+
+        def send(payload):
+            if ARM_BATCH.instructions not in payload["input"][1]["text"]:
+                return provider(source,parts)(payload)
+            images = [source,parts["body"],*arms.values()]
+            return {"outputs":[{"type":"image","data":png_data(layer)} for layer in images]}
+
+        raw = base64.b64decode(png_data(source))
+        result = create(raw,"测试绘图",send,body_tracking=True)
+        self.assertEqual(result["report"]["armSides"],["L","R"])
+        for side in ("L","R"):
+            self.assertEqual(result["joints"][f"wrist_{side}"],f"elbow_{side}")
+            self.assertGreater(result["anchors"][f"elbow_{side}"]["y"], result["anchors"][f"shoulder_{side}"]["y"])
+        for name in arms:
+            arms[name] = Image.new("RGBA",SIZE)
+        fallback = create(raw,"测试绘图",send,body_tracking=True)
+        self.assertEqual(fallback["report"]["armSides"],[])
+        self.assertIn("手臂批次未通过",fallback["report"]["armNote"])
 
 
 if __name__ == "__main__":

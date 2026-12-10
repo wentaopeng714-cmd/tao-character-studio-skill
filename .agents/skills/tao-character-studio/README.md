@@ -1,4 +1,4 @@
-# TAO 角色动画工作室 v0.4
+# TAO 角色动画工作室 v0.5
 
 把本文件夹放到项目的 `.agents/skills/`，将角色图片留在同一项目。Antigravity 可以通过内置图像子代理先做一组拆件；有 Gemini API 凭据时可走随包的 Python 入口。Python 工具使用 `requirements.txt` 中的依赖，视频封装另需 FFmpeg 和 ffprobe。
 
@@ -17,7 +17,7 @@
 
 ## 单张立绘试跑
 
-按 [绑定台步骤](references/auto-rig.md) 配置本机服务，上传一张单角色 JPG、PNG 或 WebP。试演完成后可保存绑定并导出 PSD。已分层的角色可以直接导入 PSD，或从下面的拆件检验流程起步。
+按 [绑定台步骤](references/auto-rig.md) 配置本机服务，上传一张单角色 JPG、PNG 或 WebP。自动绑定后可以开摄像头，实时驱动独立眨眼、张嘴、头部转动与上半身动作。手臂独立拆件通过检查后可编辑肩、肘、腕锚点。保存绑定后可以导出 PSD。已有 PSD 可直接导入。
 
 ## 精细拆件试跑
 

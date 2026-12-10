@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageOps, ImageStat
-from bind_psd import Part, bind_parts, classify
+from bind_psd import Part, anchor_map, bind_parts, classify
 from nano_banana import MODEL, submit
 
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
@@ -54,6 +54,11 @@ Draw just the named part, with real alpha outside it, no labels and no checkerbo
 Keep the original tilted or frontal posture, hairstyle, lighting, linework, colors, and silhouette.
 Reconstruct only areas hidden under adjacent parts. Make matched expression variants look like the same character.
 """
+ARM_BATCH = Batch("拆躯干与可见的双臂", ("body", "arm_L", "arm_R"), """
+1 Clean torso and clothing, with hips and legs if visible. Remove both arms but fill clothing hidden beneath sleeves and hands. Include shoulder sockets under the arms. Exclude head, neck and hair.
+2 The entire arm on SCREEN LEFT, including shoulder cap, sleeve, forearm and the original hand when visible. Fill under the shoulder seam. Preserve the exact source pose. Use a blank transparent plate if cropped out or completely hidden.
+3 The entire arm on SCREEN RIGHT, with the same rules. Use a fully transparent plate in place of an entirely hidden or cropped-out arm. Do not invent missing arms.
+""")
 
 
 def format_image(raw):
@@ -112,7 +117,7 @@ def to_part(name, full):
     mask = alpha.point(lambda a: a if a >= 15 else 0)
     bounds = mask.getbbox()
     if not bounds:
-        if name in {"brow_normal", "hand_front"}:
+        if name in {"brow_normal", "hand_front", "arm_L", "arm_R"}:
             return None
         raise ValueError(f"{name} 是空图层。")
     full.putalpha(mask)
@@ -162,8 +167,8 @@ def geometry_checks(parts, stage):
                 raise ValueError("前景手部或道具与脸部的遮挡关系不符。")
 
 
-def finalize(parts, canvas, name):
-    order = {name:i for i,name in enumerate(("hair_back","body","neck","head_face","brow_normal",
+def finalize(parts, canvas, name, batches, arm_note=""):
+    order = {name:i for i,name in enumerate(("hair_back","body","arm_L","arm_R","neck","head_face","brow_normal",
                                              "eye_L_open","eye_L_closed","eye_R_open","eye_R_closed",
                                              "mouth_closed","mouth_half","mouth_wide","hair_fringe","hand_front"))}
     parts.sort(key=lambda p: order[p.name])
@@ -182,27 +187,73 @@ def finalize(parts, canvas, name):
     model = bind_parts(name, canvas.size, parts)
     model["reference"] = "data:image/png;base64," + png_data(canvas)
     model["report"].update(source="Nano Banana 3 单图拆件", neutralFaceDifference=mae,
-                           reviewRequired=mae>20, generationBatches=3)
+                           reviewRequired=mae>20, generationBatches=batches, armNote=arm_note)
     return model
 
 
-def create(raw, name, send, on_progress=lambda _step: None):
+def generate_parts(batch, canvas, ratio, compiled, send):
+    count = len(batch.names)+1
+    text = COMMON.format(count=count) + batch.instructions
+    payload = {"model":MODEL, "input":[{"type":"image","mime_type":"image/png","data":compiled},
+                                      {"type":"text","text":text}],
+               "generation_config":{"thinking_level":"high"},
+               "response_format":{"type":"image","aspect_ratio":ratio,"mime_type":"image/png","image_size":"2K"}}
+    images = response_planes(send(payload),count,canvas.size,batch.optional_tail)
+    return [part for key,image in zip(batch.names,images[1:]) if (part := to_part(key,image)) is not None]
+
+
+def add_arms(parts, arm_parts, size):
+    original = next(part for part in parts if part.name == "body")
+    body = next(part for part in arm_parts if part.name == "body")
+    arms = [part for part in arm_parts if part.role == "arm"]
+    face = next(part for part in parts if part.role == "face")
+    axis,y = face.center()
+    if not arms:
+        raise ValueError("画面里没有可独立拆出的手臂。")
+    if any(part.name=="hand_front" for part in parts):
+        raise ValueError("手部或道具遮住脸部，需要手动检查前后层级后再绑定手臂。")
+    for arm in arms:
+        x0,y0,w,h = arm.rect
+        x,_ = arm.center()
+        if (x<axis) != (arm.side=="L") or y0+h < y or max(w,h) < face.rect[2]*.24:
+            raise ValueError("手臂的左右、大小或位置与原画不符。")
+    bounds = original.rect
+    box = bounds[0],bounds[1],bounds[0]+bounds[2],bounds[1]+bounds[3]
+    before = Image.new("RGBA",size,"white")
+    before.alpha_composite(original.image,original.rect[:2])
+    after = Image.new("RGBA",size,"white")
+    for part in (body,*arms):
+        after.alpha_composite(part.image,part.rect[:2])
+    error = sum(ImageStat.Stat(ImageChops.difference(before.crop(box).convert("RGB"),
+                                                    after.crop(box).convert("RGB"))).mean)/3
+    if error > 29:
+        raise ValueError(f"拆臂后原站姿的躯干与原件差异过大（{error:.1f}/255）。")
+    replacement = [part for part in parts if part is not original] + [body,*arms]
+    _,anchors = anchor_map(replacement)
+    if not all(f"wrist_{part.side}" in anchors for part in arms):
+        raise ValueError("手臂没有足够的可见轮廓定位肩肘腕。")
+    return replacement
+
+
+def create(raw, name, send, on_progress=lambda _step: None, *, body_tracking=False):
     """Send receives the exact request; injectable for local response testing."""
     canvas, ratio = format_image(raw)
     compiled = png_data(canvas)
     parts = []
     for stage, batch in enumerate(BATCHES):
         on_progress(batch.label)
-        text = COMMON.format(count=len(batch.names)+1) + batch.instructions
-        payload = {"model":MODEL,"input":[{"type":"image","mime_type":"image/png","data":compiled},
-                                          {"type":"text","text":text}],
-                   "generation_config":{"thinking_level":"high"},
-                   "response_format":{"type":"image","aspect_ratio":ratio,"mime_type":"image/png","image_size":"2K"}}
-        images = response_planes(send(payload),len(batch.names)+1,canvas.size,batch.optional_tail)
-        parts.extend(p for key, image in zip(batch.names, images[1:]) if (p := to_part(key,image)) is not None)
+        parts.extend(generate_parts(batch,canvas,ratio,compiled,send))
         geometry_checks(parts, stage)
+    note,batches = "",len(BATCHES)
+    if body_tracking:
+        on_progress(ARM_BATCH.label)
+        batches += 1
+        try:
+            parts = add_arms(parts,generate_parts(ARM_BATCH,canvas,ratio,compiled,send),canvas.size)
+        except (OSError, ValueError) as exc:
+            note = f"手臂批次未通过，保留原身体与面部绑定。{exc}"
     on_progress("生成网格并检查角色还原")
-    return finalize(parts,canvas,name)
+    return finalize(parts,canvas,name,batches,note)
 
 
 def main():
@@ -211,6 +262,7 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--name")
     parser.add_argument("--key-env",default="GEMINI_API_KEY")
+    parser.add_argument("--face-only",action="store_true",help="Skip the fourth, arm decomposition request.")
     args=parser.parse_args()
     if args.out.exists():
         parser.error("请使用尚不存在的输出路径。")
@@ -218,7 +270,8 @@ def main():
     if not key:
         parser.error(f"请在服务环境设置 {args.key_env}。")
     result=create(args.image.read_bytes(),args.name or args.image.stem,
-                  lambda request:submit(request,key),lambda step:print(step,flush=True))
+                  lambda request:submit(request,key),lambda step:print(step,flush=True),
+                  body_tracking=not args.face_only)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf-8") as out:
         json.dump(result,out,ensure_ascii=False,separators=(",",":"))

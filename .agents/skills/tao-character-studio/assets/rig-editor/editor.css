@@ -26,3 +26,12 @@ h1,h2,h3,p{margin:0}h1{font-size:19px;font-weight:670;letter-spacing:.02em}h2{fo
 .slider{display:grid;grid-template-columns:1fr auto;gap:4px;margin:13px 0}.slider input{grid-column:span 2;width:100%;margin:0}.slider output{font:12px ui-monospace,monospace}
 .parts{border-top:1px solid var(--line);margin-top:14px;padding-top:10px;color:#4a615a;font-size:13px}.parts summary{cursor:pointer}.parts ol{max-height:180px;overflow:auto;padding-left:22px}.parts p{margin:7px 0;line-height:1.5}
 @media(max-width:720px){.top{padding:10px 12px}.layout{grid-template-columns:1fr;padding:10px 8px}.stage{height:clamp(330px,54vh,590px)}.stage-bar{padding:7px 8px}.inspector{padding:12px}.anchors{grid-template-columns:repeat(2,minmax(0,1fr))}.anchor-row{flex-wrap:wrap}.file-actions{gap:5px}.file-actions button{font-size:12px;padding:6px}.brand{gap:6px}h1{font-size:15px}.stamp{width:24px;height:24px;font-size:15px}}
+#camera-panel{display:grid;gap:6px;margin:0 0 12px;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#edf3ee}
+#camera-status{font-weight:690}#camera-status[data-state=tracking]{color:#216147}
+#camera-help{margin:0;line-height:1.48}.camera-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
+.camera-controls label{white-space:nowrap}.camera-controls p{width:100%;color:var(--muted)}
+#camera-toggle[aria-pressed=true]{color:var(--ink);background:#dfeae5;border-color:#688d7c}
+#camera-toggle[aria-pressed=true]:hover{background:#d1e3d9}
+#camera-preview{margin:0;aspect-ratio:16/10;overflow:hidden;border-radius:6px;background:#273c35}
+#camera-video{width:100%;height:100%;display:block;object-fit:cover}#camera-video.mirrored{transform:scaleX(-1)}
+@media(max-width:720px){.top{flex-wrap:wrap;gap:7px}#camera-toggle{min-height:39px}}

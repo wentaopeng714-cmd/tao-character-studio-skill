@@ -1,9 +1,10 @@
 <!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TAO 角色绑定台</title><link rel="stylesheet" href="/editor.css">
+<title>TAO 角色绑定台</title><link rel="stylesheet" href="/editor.css"><link rel="icon" href="data:,">
 </head><body>
 <header class="top"><div class="brand"><span class="stamp" aria-hidden="true">T</span><h1>TAO 角色绑定台</h1></div>
 <div class="file-actions">
+<button id="camera-toggle" class="button primary" aria-pressed="false" disabled>开启摄像头</button>
 <button id="upload" class="button primary">上传立绘</button><input id="illustration" type="file" accept=".png,.jpg,.jpeg,.webp" hidden>
 <button id="import" class="button">导入 PSD</button><input id="psd" type="file" accept=".psd,image/vnd.adobe.photoshop" hidden>
 <button id="open" class="button quiet">打开模型</button><input id="rig" type="file" accept=".json,application/json" hidden>
@@ -26,10 +27,22 @@
 <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 42 42" width="42" height="42" fill="none"><path d="M6 29V9h30v20H6Zm0 0 9 5h12l9-5M15 19l6-6 6 6m-6-6v13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
 <h3>把角色立绘拖到这里</h3><p>支持 JPG、PNG、WebP 和分层 PSD</p>
 </div></div>
-<div id="upload-review" class="upload-review" hidden><p id="upload-note"></p><div class="file-actions"><button id="run-image" class="button primary">开始拆件</button><button id="cancel-image" class="button quiet">返回</button></div></div>
+<div id="upload-review" class="upload-review" hidden><div><p id="upload-note"></p><label class="checkbox-row"><input id="split-arms" type="checkbox" checked> 同时拆躯干与手臂</label></div><div class="file-actions"><button id="run-image" class="button primary">开始拆件</button><button id="cancel-image" class="button quiet">返回</button></div></div>
 <div class="stage-foot"><p id="status" role="status">上传一张立绘，或打开已保存的角色。</p><span id="dims"></span></div>
 </section>
 <aside class="inspector" aria-label="绑定编辑">
+<section id="camera-panel" aria-label="实时面捕">
+<p id="camera-status" role="status" data-state="off">摄像头已关闭</p>
+<p id="camera-help" class="hint">画面仅在此浏览器处理。</p>
+<div id="camera-controls" class="camera-controls" hidden>
+<button id="camera-calibrate" class="button small" disabled>校准正脸和站姿</button>
+<label><input id="camera-mirror" type="checkbox" checked> 镜像</label>
+<label><input id="show-camera" type="checkbox"> 显示自拍</label>
+<label><input id="track-body" type="checkbox"> 跟随上半身</label>
+<p id="body-status" role="status"></p>
+</div>
+<figure id="camera-preview" hidden><video id="camera-video" class="mirrored" muted autoplay playsinline></video></figure>
+</section>
 <nav class="modes" aria-label="工作模式"><button id="mode-edit" class="mode" aria-pressed="true" disabled>锚点校准</button>
 <button id="mode-play" class="mode" aria-pressed="false" disabled>动作试演</button></nav>
 <section id="anchors-section">
@@ -44,8 +57,10 @@
 <label class="mesh-row"><input id="mesh" type="checkbox" disabled> 显示变形网格</label>
 </section>
 <section id="motion-section" hidden>
+<div id="gesture-wrap">
 <div class="inspector-head"><h2>动作</h2><button id="neutral" class="button small quiet">回到中性</button></div>
 <div class="gestures"><button class="button small" id="greet">打招呼</button><button class="button small" id="listen">侧耳听</button><button class="button small" id="laugh">笑一下</button><button class="button small" id="blink">眨眼</button></div>
+<button class="button small intro" id="arm-check" hidden>抬手试绑</button>
 <button id="intro" class="button intro" aria-pressed="false" hidden>播放自我介绍</button>
 <audio id="voice" preload="none" hidden></audio>
 <label class="slider">转头 <output id="yaw-out">0</output><input id="yaw" type="range" min="-100" max="100" value="0"></label>
@@ -54,6 +69,7 @@
 <label class="slider">张嘴 <output id="jaw-out">0</output><input id="jaw" type="range" min="0" max="100" value="0"></label>
 <label class="checkbox-row"><input id="follow" type="checkbox"> 鼠标或手指驱动</label>
 <label class="checkbox-row"><input id="idle" type="checkbox" checked> 呼吸与自动眨眼</label>
+</div>
 </section>
 <details id="parts" class="parts" hidden><summary>导入检查</summary><div id="diagnostics"></div><ol id="layer-list"></ol></details>
 </aside></main>

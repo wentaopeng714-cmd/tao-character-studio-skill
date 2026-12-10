@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 .env
 .env.*
+
+.agents/skills/tao-character-studio/assets/tracking-runtime/

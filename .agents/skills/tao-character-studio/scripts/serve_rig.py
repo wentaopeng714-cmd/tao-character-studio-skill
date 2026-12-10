@@ -15,6 +15,7 @@ from urllib.parse import unquote, urlparse
 from bind_psd import make_rig
 from image_jobs import ImageJobs
 from image_to_rig import MAX_IMAGE_BYTES
+from install_tracking import TRACKING_ROOT, SERVABLE, ready
 
 ROOT = Path(__file__).resolve().parents[1] / "assets" / "rig-editor"
 MAX_REQUEST = 100 * 1024 * 1024
@@ -22,6 +23,8 @@ STATIC = {"/": ("index.html", "text/html"), "/editor.css": ("editor.css", "text/
           "/editor.js": ("editor.js", "text/javascript"), "/renderer.js": ("renderer.js", "text/javascript"),
           "/performance.js": ("performance.js", "text/javascript"),
           "/performance-config.json": ("performance-config.json", "application/json")}
+for module in ("face-capture", "body-capture", "tracking", "arm-motion"):
+    STATIC[f"/{module}.js"] = (f"{module}.js", "text/javascript")
 
 
 class EditorHandler(BaseHTTPRequestHandler):
@@ -37,8 +40,9 @@ class EditorHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; script-src 'self'; style-src 'self'; "
+                         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; "
                          "img-src data: blob: 'self'; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Permissions-Policy", "camera=(self), microphone=()")
         for name, value in (headers or {}).items():
             self.send_header(name,value)
         self.end_headers()
@@ -59,7 +63,16 @@ class EditorHandler(BaseHTTPRequestHandler):
                               "reference": bool(sample.get("reference")), "voice": bool(sample.get("audio"))}
                              for i, sample in self.samples.items()])
         elif path == "/api/image-config":
-            self.json_reply({"enabled":bool(self.jobs.key),"provider":"Nano Banana 3","calls":3})
+            self.json_reply({"enabled":bool(self.jobs.key),"provider":"Nano Banana 3","calls":4})
+        elif path == "/api/tracking-config":
+            self.json_reply({"enabled":ready(TRACKING_ROOT)})
+        elif path.startswith("/tracking-runtime/") and path[len("/tracking-runtime/"):] in SERVABLE:
+            asset = TRACKING_ROOT / path[len("/tracking-runtime/"):]
+            if not asset.is_file():
+                self.json_reply({"error":"尚未安装本机面捕组件。"},HTTPStatus.NOT_FOUND)
+                return
+            media = {".mjs":"text/javascript", ".js":"text/javascript", ".wasm":"application/wasm"}
+            self.reply(HTTPStatus.OK,media.get(asset.suffix,"application/octet-stream"),asset.read_bytes())
         elif path.startswith("/api/image-jobs/"):
             result=self.jobs.get(path.rsplit("/",1)[-1])
             self.json_reply(result or {"error":"没有找到这次生成。"},
@@ -70,7 +83,10 @@ class EditorHandler(BaseHTTPRequestHandler):
             self.json_reply({"ok": True, "app": "tao-rig-editor"})
         elif path.startswith("/api/sample/") and path.rsplit("/", 1)[-1] in self.samples:
             sample = self.samples[path.rsplit("/", 1)[-1]]
-            self.reply_with_rig(sample["psd"], sample["name"])
+            if "rig" in sample:
+                self.reply(HTTPStatus.OK,"application/json; charset=utf-8",sample["rig"].read_bytes())
+            else:
+                self.reply_with_rig(sample["psd"], sample["name"])
         else:
             self.json_reply({"error": "页面不存在。"}, HTTPStatus.NOT_FOUND)
 
@@ -135,7 +151,7 @@ class EditorHandler(BaseHTTPRequestHandler):
         file_name = Path(unquote(self.headers.get("X-File-Name", "角色.psd"))).stem[:100]
         if image_upload:
             try:
-                job = self.jobs.schedule(source,file_name)
+                job = self.jobs.schedule(source,file_name,body_tracking=self.headers.get("X-Bind-Arms")=="1")
             except ValueError as exc:
                 self.json_reply({"error":str(exc)},HTTPStatus.SERVICE_UNAVAILABLE)
             except RuntimeError as exc:
@@ -161,6 +177,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8785)
     parser.add_argument("--sample", action="append", default=[], metavar="NAME=FILE.PSD")
+    parser.add_argument("--sample-rig", action="append", default=[], metavar="NAME=FILE.TAO-RIG.JSON")
     for field in ("reference", "audio", "timeline", "envelope"):
         parser.add_argument(f"--sample-{field}", action="append", default=[], metavar="NAME=FILE")
     parser.add_argument("--gemini",action="store_true",help="Enable paid Nano Banana 3 calls using GEMINI_API_KEY.")
@@ -169,11 +186,12 @@ def main():
     if args.gemini and not key:
         parser.error("--gemini requires GEMINI_API_KEY in this process.")
     samples = {}
-    for index, sample in enumerate(args.sample):
+    examples = [("psd",spec) for spec in args.sample] + [("rig",spec) for spec in args.sample_rig]
+    for index, (source, sample) in enumerate(examples):
         name, sep, path = sample.partition("=")
         if not sep or not Path(path).is_file():
-            parser.error("--sample requires a name and an existing PSD.")
-        entry={"name":name,"psd":Path(path).resolve()}
+            parser.error("Each sample requires a name and an existing file.")
+        entry={"name":name,source:Path(path).resolve()}
         for field in ("reference", "audio", "timeline", "envelope"):
             mapping=dict(item.split("=",1) for item in getattr(args,f"sample_{field}"))
             if name in mapping:

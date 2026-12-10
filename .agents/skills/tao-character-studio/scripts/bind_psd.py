@@ -13,6 +13,7 @@ import warnings
 from PIL import Image
 from psd_tools import PSDImage
 from psd_tools.api.layers import PixelLayer
+from arm_binding import ARM_ROLES, arm_anchors
 
 SCHEMA = "tao.character-rig/v1"
 MAX_DIMENSION = 4096
@@ -123,6 +124,14 @@ def classify(name):
         role = "neck"
     elif has("blush", "cheek", "腮红", "頬"):
         role = "feature"
+    elif has("forearm", "lowerarm", "前臂", "小臂"):
+        role = "forearm"
+    elif has("upperarm", "上臂", "大臂"):
+        role = "upper_arm"
+    elif has("hand", "手掌", "手部") and not has("front", "occlusion"):
+        role = "hand"
+    elif has("arm", "手臂", "袖"):
+        role = "arm"
     elif has("body", "torso", "arm", "hand", "clothes", "dress", "shirt", "skirt", "衣", "胴", "躯干", "身体"):
         role = "body"
     elif has("head", "face", "脸", "臉", "顔", "头部"):
@@ -172,7 +181,7 @@ def canonical_parts(document):
         cropped = image.crop(bounds)
         rect = (x0 + bounds[0], y0 + bounds[1], cropped.width, cropped.height)
         role, side, state = classify(layer.name)
-        if role == "unclassified":
+        if role == "unclassified" or (role in ARM_ROLES and not side):
             ancestry = " / ".join(reversed([p.name for p in ancestors(layer)]))
             role, side, state = classify(f"{ancestry} / {layer.name}")
         if role == "unclassified" and not isinstance(layer, PixelLayer):
@@ -213,6 +222,8 @@ def anchor_map(parts):
     for p in parts:
         if p.role in {"eye", "iris", "brow", "ear", "earring"}:
             # Geometry establishes screen-left/right regardless of source convention.
+            p.side = "L" if p.center()[0] < axis_x else "R"
+        elif p.role in ARM_ROLES and not p.side:
             p.side = "L" if p.center()[0] < axis_x else "R"
     neck = next((p for p in parts if p.role == "neck" and p.visible), None)
     body = next((p for p in parts if p.role == "body" and p.visible), None)
@@ -262,6 +273,13 @@ def anchor_map(parts):
         pendant = next((p for p in parts if p.role == "earring" and p.side == side and p.visible), None)
         if pendant:
             add(f"earring_{side}", f"{'左' if side == 'L' else '右'}耳饰挂点", pendant.alpha_band(.16), "earring-contour")
+        shoulder_x = axis_x + w * (.57 if side == "R" else -.57)
+        shoulder_y = neck_base[1] + h*.15
+        arm = arm_anchors(parts, side, (shoulder_x,shoulder_y), w)
+        if arm:
+            side_label = "画面左" if side == "L" else "画面右"
+            for key,label,point in zip(("shoulder","elbow","wrist"),("肩","肘","腕"),arm):
+                add(f"{key}_{side}",side_label+label,point,"arm-alpha-estimate")
     return face, anchors
 
 
@@ -293,6 +311,8 @@ def bind_parts(name, size, parts, skipped=(), blends=()):
             cols = rows = 1
         anchor = {"hair": f"hair_{side}", "ear": f"ear_{side}", "earring": f"earring_{side}",
                   "eye": f"eye_{side}", "iris": f"eye_{side}", "mouth": "mouth",
+                  "arm": f"shoulder_{side}", "upper_arm": f"shoulder_{side}",
+                  "forearm": f"elbow_{side}", "hand": f"wrist_{side}",
                   "neck": "neck", "body": "torso"}.get(p.role, "head")
         motion = "static" if p.role in {"background", "credit", "unclassified"} else p.role
         layers.append({"id": f"layer-{index+1}", "name": p.name, "role": p.role, "side": side,
@@ -303,6 +323,10 @@ def bind_parts(name, size, parts, skipped=(), blends=()):
     include = [p for p in parts if p.visible and p.role not in {"background", "credit", "decoration"}]
     x0, y0, x1, y1 = extent(include or [face])
     family = {"torso": None, "neck": "torso", "head": "neck"}
+    arms = [side for side in ("L","R") if f"wrist_{side}" in anchors]
+    for side in arms:
+        family.update({f"shoulder_{side}":"torso", f"elbow_{side}":f"shoulder_{side}",
+                       f"wrist_{side}":f"elbow_{side}"})
     joints = {key: family.get(key, "head") for key in anchors}
     return {"schema": SCHEMA, "name": name, "joints": joints, "width": width, "height": height,
             "faceRect": face.rect, "contentRect": [x0, y0, x1-x0, y1-y0],
@@ -310,7 +334,7 @@ def bind_parts(name, size, parts, skipped=(), blends=()):
             "report": {"skipped": skipped, "unclassified": [p.name for p in parts if p.role == "unclassified"],
                        "blendApproximations": blends,
                        "estimatedAnchors": [key for key, anchor in anchors.items() if anchor["method"] == "face-proportion"],
-                       "source": "PSD auto-bind", "layerCount": len(layers)}}
+                       "source": "PSD auto-bind", "layerCount": len(layers), "armSides":arms}}
 
 
 def main():

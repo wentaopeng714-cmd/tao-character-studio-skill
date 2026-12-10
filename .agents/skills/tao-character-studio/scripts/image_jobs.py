@@ -12,7 +12,7 @@ class ImageJobs:
         self.jobs = {}
         self.lock = Lock()
 
-    def schedule(self, raw, name):
+    def schedule(self, raw, name, *, body_tracking=False):
         if not self.key:
             raise ValueError("这台本机播放器尚未配置 Nano Banana 3，不能为新图片拆件。")
         with self.lock:
@@ -22,7 +22,7 @@ class ImageJobs:
                 del self.jobs[next(iter(self.jobs))]
             job_id = uuid.uuid4().hex
             self.jobs[job_id] = {"status":"working","phase":"检查立绘"}
-        Thread(target=self._run, args=(job_id,raw,name),daemon=True).start()
+        Thread(target=self._run, args=(job_id,raw,name,body_tracking),daemon=True).start()
         return job_id
 
     def stage(self, job_id, **fields):
@@ -34,10 +34,10 @@ class ImageJobs:
             row = self.jobs.get(job_id)
             return dict(row) if row else None
 
-    def _run(self, job_id, raw, name):
+    def _run(self, job_id, raw, name, body_tracking):
         try:
             rig = create(raw,name,lambda data:submit(data,self.key),
-                         lambda label:self.stage(job_id,phase=label))
+                         lambda label:self.stage(job_id,phase=label),body_tracking=body_tracking)
         except Exception as exc:
             self.stage(job_id,status="failed",error=str(exc))
         else:
