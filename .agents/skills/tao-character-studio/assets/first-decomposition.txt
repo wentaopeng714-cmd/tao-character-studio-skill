@@ -1,0 +1,8 @@
+Use the attached approved character illustration as the only pose and registration reference. Return four separate, full-canvas PNGs at the same position and scale, ordered back to front.
+
+0. Fully inpainted base, with the original clothing and background retained. Fill behind the back hair and fringe. Use this as the reference for what will be revealed.
+1. Back hair, extending continuously behind both ears and the neck. Preserve the original outer silhouette and restore hidden hair only within the original head and hairstyle.
+2. Clean face skin and ear roots. Fill behind the fringe and existing features. Preserve face volume, lighting, brushwork, and jaw boundary.
+3. Foreground fringe and side strands. Preserve hairline, curl direction, and soft translucent edges.
+
+The three foreground images must contain only their named part, with genuine alpha beyond that part. Keep the existing character proportions, crop, artwork style, and canvas registration. Return separate image blocks, without collages, guides, names, or annotations. Preserve any original credit when presenting the complete proof.
