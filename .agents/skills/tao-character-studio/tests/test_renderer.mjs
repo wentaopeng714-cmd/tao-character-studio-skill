@@ -6,7 +6,7 @@ const source = await readFile(new URL("../assets/rig-editor/renderer.js", import
 const armSource = await readFile(new URL("../assets/rig-editor/arm-motion.js", import.meta.url), "utf8");
 const asModule = code => "data:text/javascript;base64," + Buffer.from(code).toString("base64");
 const { bodySample,mapBody } = await import(asModule(armSource));
-const { newPose, presentation } = await import(asModule(source.replace("/arm-motion.js",asModule(armSource))));
+const { newPose, presentation,selectLayers } = await import(asModule(source.replace("/arm-motion.js",asModule(armSource))));
 const make = (x,y) => ({x,y});
 const anchors = {
   head:make(180,204), neck:make(170,246), torso:make(180,350),
@@ -48,4 +48,25 @@ assert(Math.abs(mapBody(live,neutral).arms.R.fore)>.4);
 assert.equal(mapBody(live,neutral).arms.L.fore,0);
 assert.equal(bodySample(pixels.map((p,i)=>i===15 ? {...p,visibility:.07} : p),640,480,false).arms.R,undefined);
 assert(Math.abs(bodySample(pixels,640,480,true).arms.L.upper+neutral.arms.R.upper-Math.PI)<1e-9);
+const locked=presentation(fixture,{...turn,bodyLocked:true,breath:1,bodyX:.25,bodyRoll:.2,
+  arms:{L:{upper:.9,fore:-1.6,hand:-1.4,lift:.2}}});
+for (const layer of [arm,body,{role:"hand",side:"L"},{role:"decoration"}]) {
+  assert.deepEqual(locked(layer,115,260),[115,260]);
+}
+assert.deepEqual(locked(neck,165,250),[165,250]);
+assert.notDeepEqual(locked(face,160,142),[160,142]);
+
+const states={...fixture,layers:["closed","wide","round","press","smile","frown"].map(state=>
+  ({role:"mouth",state,side:"R",enabled:true})),mouthStates:new Set(["closed","wide","round","press","smile","frown"])};
+assert.equal(selectLayers(states,{...calm,jaw:.63,round:.82})[0].state,"round");
+assert.equal(selectLayers(states,{...calm,press:.72})[0].state,"press");
+assert.equal(selectLayers(states,{...calm,frownL:.72,frownR:.67})[0].state,"frown");
+const faceSource=await readFile(new URL("../assets/rig-editor/face-capture.js",import.meta.url),"utf8");
+const {mapFace}=await import(asModule(faceSource));
+const built=mapFace({yaw:0,pitch:0,roll:0,jaw:.46,blinkRight:.8,blinkLeft:.02,
+  smileLeft:.42,smileRight:.02,wideLeft:.44,browRight:-.53,round:.48,press:0,gaze:0,gazeY:0},
+  {yaw:0,pitch:0,roll:0,jaw:0,gaze:0,gazeY:0},true);
+assert.equal(built.blinkR,1);
+assert.equal(built.blinkL,0);
+assert(built.smileL>.7 && built.smileR===0 && built.wideL>.8 && built.browR<-.9 && built.round>.8);
 console.log("Neutral registration, head turn, fixed neck base and edited hair anchors passed.");

@@ -27,7 +27,7 @@
 <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 42 42" width="42" height="42" fill="none"><path d="M6 29V9h30v20H6Zm0 0 9 5h12l9-5M15 19l6-6 6 6m-6-6v13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
 <h3>把角色立绘拖到这里</h3><p>支持 JPG、PNG、WebP 和分层 PSD</p>
 </div></div>
-<div id="upload-review" class="upload-review" hidden><div><p id="upload-note"></p><label class="checkbox-row"><input id="split-arms" type="checkbox" checked> 同时拆躯干与手臂</label></div><div class="file-actions"><button id="run-image" class="button primary">开始拆件</button><button id="cancel-image" class="button quiet">返回</button></div></div>
+<div id="upload-review" class="upload-review" hidden><div><p id="upload-note"></p><label class="checkbox-row"><input id="split-arms" type="checkbox"> 另拆手臂图层</label></div><div class="file-actions"><button id="run-image" class="button primary">开始拆件</button><button id="cancel-image" class="button quiet">返回</button></div></div>
 <div class="stage-foot"><p id="status" role="status">上传一张立绘，或打开已保存的角色。</p><span id="dims"></span></div>
 </section>
 <aside class="inspector" aria-label="绑定编辑">
@@ -35,11 +35,10 @@
 <p id="camera-status" role="status" data-state="off">摄像头已关闭</p>
 <p id="camera-help" class="hint">画面仅在此浏览器处理。</p>
 <div id="camera-controls" class="camera-controls" hidden>
-<button id="camera-calibrate" class="button small" disabled>校准正脸和站姿</button>
+<button id="camera-calibrate" class="button small" disabled>校准正脸</button>
 <label><input id="camera-mirror" type="checkbox" checked> 镜像</label>
 <label><input id="show-camera" type="checkbox"> 显示自拍</label>
-<label><input id="track-body" type="checkbox"> 跟随上半身</label>
-<p id="body-status" role="status"></p>
+<label id="camera-range" hidden><input id="safe-range" type="checkbox" checked> 限制头部动作</label>
 </div>
 <figure id="camera-preview" hidden><video id="camera-video" class="mirrored" muted autoplay playsinline></video></figure>
 </section>
@@ -58,9 +57,10 @@
 </section>
 <section id="motion-section" hidden>
 <div id="gesture-wrap">
-<div class="inspector-head"><h2>动作</h2><button id="neutral" class="button small quiet">回到中性</button></div>
-<div class="gestures"><button class="button small" id="greet">打招呼</button><button class="button small" id="listen">侧耳听</button><button class="button small" id="laugh">笑一下</button><button class="button small" id="blink">眨眼</button></div>
-<button class="button small intro" id="arm-check" hidden>抬手试绑</button>
+<div class="inspector-head"><h2>表情</h2><button id="neutral" class="button small quiet">回到中性</button></div>
+<div class="gestures"><button class="button small" id="laugh">笑一下</button><button class="button small" id="surprise">惊讶</button><button class="button small" id="doubt">疑惑</button><button class="button small" id="pout">抿嘴</button><button class="button small" id="blink">眨眼</button><button class="button small" id="wink">眨单眼</button></div>
+<div class="inspector-head"><h2>动作</h2></div>
+<div class="gestures"><button class="button small" id="greet">打招呼</button><button class="button small" id="listen">侧耳听</button><button class="button small" id="nod">点头</button><button class="button small" id="shake">摇头</button></div>
 <button id="intro" class="button intro" aria-pressed="false" hidden>播放自我介绍</button>
 <audio id="voice" preload="none" hidden></audio>
 <label class="slider">转头 <output id="yaw-out">0</output><input id="yaw" type="range" min="-100" max="100" value="0"></label>

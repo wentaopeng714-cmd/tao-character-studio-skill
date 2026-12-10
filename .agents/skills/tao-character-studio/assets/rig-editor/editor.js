@@ -1,6 +1,7 @@
 import { Renderer, cap, newPose, viewport } from "/renderer.js";
 import { gestureAt, introAt, idleBlink } from "/performance.js";
 import { trackingControls } from "/tracking.js";
+import { expressionChannels } from "/face-capture.js";
 
 const get = id => document.getElementById(id);
 const screen = get("portrait"), overlay = get("overlay"), pen = overlay.getContext("2d");
@@ -10,7 +11,7 @@ const controls = ["yaw", "pitch", "roll", "jaw"];
 const requiredAnchors = ["head", "neck", "torso", "eye_L", "eye_R", "mouth", "hair_L", "hair_R"];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const drafts = new Map();
-const pose = newPose();
+const pose = {...newPose(), bodyLocked:true};
 const configReady = fetch("/performance-config.json").then(jsonResponse).catch(error => {
   announce(`动作配置无法读取 · ${error.message}`, true);
   return null;
@@ -214,8 +215,9 @@ async function load(obtain, sample = null, source = "自动绑定完成", play =
     renderer.activate(candidate,textures);
     tracker.stop();
     model = candidate;
-    tracker.modelChanged(model);
-    get("arm-check").hidden = !["L","R"].some(side => Boolean(model.anchors["wrist_"+side]));
+    tracker.modelChanged();
+    get("camera-range").hidden=!model.motionLimits?.head;
+    get("safe-range").checked=true;
     if (sample) drafts.set(sample.id,model);
     markSample(sample?.id || "");
     reference = sample?.reference ? `/api/sample-media/${sample.id}/reference` : "";
@@ -415,12 +417,15 @@ function playGesture(name) {
   neutral();
   demo = { name, elapsed: 0 };
 }
-for (const name of ["greet", "listen", "laugh", "blink"]) get(name).onclick = () => playGesture(name);
-get("arm-check").onclick = () => {
-  playGesture("arm-check");
-  close=false;
-  setPressed("crop",false);
-};
+for (const name of ["greet", "listen", "laugh", "blink", "surprise", "doubt", "pout", "wink", "nod", "shake"]) {
+  get(name).onclick = () => {
+    playGesture(name);
+    if (["laugh","surprise","doubt","pout","wink"].includes(name)) {
+      close=true;
+      setPressed("crop",true);
+    }
+  };
+}
 for (const id of controls) get(id).oninput = () => {
   get(id + "-out").textContent = get(id).value;
   voice.pause();
@@ -544,32 +549,29 @@ function drawOverlay(layers, view, ratio) {
   }
 }
 
+function boundedHead(key, value) {
+  const limit=get("safe-range").checked ? model.motionLimits?.head?.[key] : undefined;
+  const range=Number.isFinite(limit) ? cap(limit,0,1) : 1;
+  return cap(value,-range,range);
+}
+
 function trackPose(now,dt) {
-  const {face,body}=tracker.update(now);
-  for (const key of ["yaw","pitch","roll","blinkL","blinkR","gaze","gazeY","brow","smile","jaw"]) {
+  const face=tracker.update(now);
+  for (const key of ["yaw","pitch","roll"]) {
+    pose[key]=approach(pose[key],boundedHead(key,face?.[key] ?? 0),17,dt);
+  }
+  for (const key of ["blinkL","blinkR","gaze","gazeY","brow","smile","jaw", ...expressionChannels]) {
     const rate=key.startsWith("blink") ? 45 : key === "jaw" ? 28 : 17;
     pose[key] = approach(pose[key] ?? 0,face?.[key] ?? 0,rate,dt);
   }
   pose.blink=0;
   pose.camera=0;
   pose.breath=reduced ? 0 : Math.sin(elapsed*1.53)*.55;
-  updateBody(body,dt);
   updateHair(dt);
 }
 
 function approach(value,target,rate,dt) {
   return value+(target-value)*(1-Math.exp(-dt*rate));
-}
-
-function updateBody(body,dt) {
-  for (const key of ["bodyX","bodyY","bodyRoll"]) {
-    pose[key]=approach(pose[key],body?.[key] ?? 0,12,dt);
-  }
-  for (const side of ["L","R"]) {
-    const current=pose.arms[side] ??= {upper:0,fore:0,hand:0,lift:0};
-    const target=body?.arms[side];
-    for (const key of ["upper","fore","hand","lift"]) current[key]=approach(current[key],target?.[key] ?? 0,14,dt);
-  }
 }
 
 function updateHair(dt) {
@@ -597,22 +599,19 @@ function targetPose(dt,now) {
   const targetPitch = following ? pointer[1]*.72 : +get("pitch").value/100 + (acting.pitch ?? 0);
   const targetRoll = +get("roll").value/100 + (acting.roll ?? 0);
   for (const [name,target] of Object.entries({yaw:targetYaw,pitch:targetPitch,roll:targetRoll})) {
-    pose[name] = smooth(pose[name],cap(target,-1,1),physics?.headResponse ?? 13);
+    pose[name] = smooth(pose[name],boundedHead(name,target),physics?.headResponse ?? 13);
   }
   pose.gaze = smooth(pose.gaze, following ? pointer[0] : (acting.gaze ?? 0), 26);
-  for (const name of ["brow", "smile", "camera"]) {
+  for (const name of ["brow", "smile", "camera", ...expressionChannels]) {
     pose[name] = smooth(pose[name],acting[name] ?? 0,12);
   }
   const idle = get("idle").checked && !reduced;
-  if (demo.name === "arm-check" && demo.elapsed < 2.8) {
-    const height=Math.sin(Math.PI*Math.min(1,demo.elapsed/2.75))**1.3;
-    const side=model.anchors.wrist_R ? "R" : "L", sign=side === "R" ? -1 : 1;
-    updateBody({arms:{[side]:{upper:sign*height,fore:sign*height*1.92,hand:sign*height*(1.90+Math.sin(demo.elapsed*10)*.19),lift:-.15*height}},bodyRoll:.035*height*sign},dt);
-  } else updateBody(null,dt);
   updateHair(dt);
   pose.breath = (idle ? Math.sin(elapsed*1.53) : 0) + (acting.breath ?? 0);
   pose.sway = idle ? Math.sin(elapsed*1.07) : 0;
   pose.blink = Math.max(acting.blink ?? 0,idle ? idleBlink(elapsed) : 0);
+  pose.blinkL=acting.blinkL ?? null;
+  pose.blinkR=acting.blinkR ?? null;
   const jaw = Math.max(+get("jaw").value/100,acting.jaw ?? 0);
   pose.jaw = smooth(pose.jaw,jaw,jaw>pose.jaw ? (physics?.jawAttack ?? 27) : (physics?.jawRelease ?? 18));
   const caption = get("caption");

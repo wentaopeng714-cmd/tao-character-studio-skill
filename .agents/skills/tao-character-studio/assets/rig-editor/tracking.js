@@ -1,44 +1,28 @@
 import { CameraFaceCapture } from "/face-capture.js";
-import { UpperBodyCapture } from "/body-capture.js";
 
 const directory = "/tracking-runtime";
-async function createDetector(kind) {
-  const {FilesetResolver, FaceLandmarker, PoseLandmarker} = await import(directory+"/vision_bundle.mjs");
+async function createDetector() {
+  const {FilesetResolver, FaceLandmarker} = await import(directory+"/vision_bundle.mjs");
   const files = await FilesetResolver.forVisionTasks(directory+"/wasm");
-  const face = kind==="face";
-  const entry = face ? FaceLandmarker : PoseLandmarker;
-  const create = delegate => entry.createFromOptions(files,{
-    baseOptions:{modelAssetPath:directory+(face?"/face_landmarker.task":"/pose_landmarker.task"),delegate},
-    runningMode:"VIDEO",
-    ...(face ? {numFaces:1, outputFaceBlendshapes:true, outputFacialTransformationMatrixes:true}
-             : {numPoses:1, minPoseDetectionConfidence:.52, minTrackingConfidence:.50})
+  const create = delegate => FaceLandmarker.createFromOptions(files,{
+    baseOptions:{modelAssetPath:directory+"/face_landmarker.task",delegate},
+    runningMode:"VIDEO", numFaces:1, outputFaceBlendshapes:true, outputFacialTransformationMatrixes:true
   });
   try {
-    return await create(face?"GPU":"CPU");
-  } catch (error) {
-    if (!face) throw error;
+    return await create("GPU");
+  } catch {
     return create("CPU");
   }
 }
 
 export function trackingControls(get, {prepare, frame, neutral}) {
   const video=get("camera-video"),toggle=get("camera-toggle"),status=get("camera-status");
-  const bodyToggle=get("track-body"), mirrors=get("camera-mirror");
+  const mirrors=get("camera-mirror");
   const help = get("camera-help");
-  let available=false, sides=[];
+  let available=false;
   const availability=fetch("/api/tracking-config").then(r=>r.json()).catch(()=>({enabled:false}));
-  const body=new UpperBodyCapture(video,text=>{get("body-status").textContent=text;});
-  const camera=new CameraFaceCapture({video,onState,createDetector:()=>createDetector("face")});
+  const camera=new CameraFaceCapture({video,onState,createDetector});
 
-  function bodyMode() {
-    if (camera.phase!=="active" || !bodyToggle.checked) {
-      body.stop();
-      get("body-status").textContent="";
-      return;
-    }
-    frame(false);
-    body.start(()=>createDetector("body"),sides);
-  }
   function onState(state,reason) {
     const active = !["off","error"].includes(state);
     const pending = ["starting","loading"].includes(state);
@@ -66,12 +50,6 @@ export function trackingControls(get, {prepare, frame, neutral}) {
       })[reason] || "面捕模型加载失败。确认已安装本机面捕组件后重试。"]
     };
     [status.textContent,help.textContent]=phrases[state];
-    if (!active) {
-      body.stop();
-      get("body-status").textContent="";
-    } else if (state==="searching" && bodyToggle.checked && !body.state) {
-      bodyMode();
-    }
   }
   toggle.onclick=()=>{
     if (camera.phase!=="off") {
@@ -85,29 +63,25 @@ export function trackingControls(get, {prepare, frame, neutral}) {
       return;
     }
     if (!prepare()) return;
-    frame(!bodyToggle.checked);
+    frame(true);
     camera.start();
   };
 
-  bodyToggle.onchange=bodyMode;
   mirrors.onchange=()=>{
-    camera.mirror=body.mirror=mirrors.checked;
+    camera.mirror=mirrors.checked;
     video.classList.toggle("mirrored",mirrors.checked);
-    body.reset();
   };
   get("show-camera").onchange=event=>{get("camera-preview").hidden=!event.target.checked;};
-  get("camera-calibrate").onclick=()=>{camera.calibrate();body.reset();};
+  get("camera-calibrate").onclick=()=>camera.calibrate();
   addEventListener("pagehide",()=>{if(camera.phase!=="off") camera.stop();});
 
   return {
     get active(){return camera.phase!=="off";},
     stop(){if(camera.phase!=="off") camera.stop();},
-    async modelChanged(model) {
-      sides=["L","R"].filter(side=>["shoulder","elbow","wrist"].every(joint=>model.anchors[joint+"_"+side]));
-      bodyToggle.checked=sides.length>0;
+    async modelChanged() {
       available=(await availability).enabled;
       toggle.disabled=false;
     },
-    update(now){return {face:camera.update(now),body:body.update(now)};}
+    update(now){return camera.update(now);}
   };
 }

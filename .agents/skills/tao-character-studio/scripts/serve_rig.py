@@ -23,7 +23,7 @@ STATIC = {"/": ("index.html", "text/html"), "/editor.css": ("editor.css", "text/
           "/editor.js": ("editor.js", "text/javascript"), "/renderer.js": ("renderer.js", "text/javascript"),
           "/performance.js": ("performance.js", "text/javascript"),
           "/performance-config.json": ("performance-config.json", "application/json")}
-for module in ("face-capture", "body-capture", "tracking", "arm-motion"):
+for module in ("face-capture", "tracking", "arm-motion"):
     STATIC[f"/{module}.js"] = (f"{module}.js", "text/javascript")
 
 

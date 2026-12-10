@@ -115,7 +115,9 @@ def classify(name):
         state = state or "open"
     elif has("mouth", "lip", "lips", "liplower", "lipupper", "嘴", "唇", "口"):
         role = "mouth"
-        state = state or "closed"
+        specials = {"round": ("round", "pucker", "嘟嘴", "圆口"), "press": ("press", "抿嘴"),
+                    "frown": ("frown", "垂嘴角"), "smile": ("smile", "微笑")}
+        state = state or next((name for name, aliases in specials.items() if has(*aliases)),"closed")
     elif has("hair", "bangs", "fringe", "ahoge", "髪", "髮", "头发", "長髪", "刘海", "前髪", "前发", "后发", "後髮"):
         role = "hair"
     elif has("ear", "ears", "catear", "耳"):

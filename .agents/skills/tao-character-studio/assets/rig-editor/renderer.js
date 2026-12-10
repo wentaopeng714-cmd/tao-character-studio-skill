@@ -25,7 +25,8 @@ const limb = new Set(["arm","upper_arm","forearm","hand"]);
 export function newPose() {
   return { yaw: 0, pitch: 0, roll: 0, jaw: 0, blink: 0, breath: 0, hair: 0, sway: 0,
            gaze: 0, gazeY: 0, brow: 0, smile: 0, camera: 0, blinkL:null, blinkR:null,
-           bodyX:0,bodyY:0,bodyRoll:0,arms:{} };
+           smileL:0,smileR:0,frownL:0,frownR:0,browL:0,browR:0,wideL:0,wideR:0,
+           squintL:0,squintR:0,round:0,press:0,bodyX:0,bodyY:0,bodyRoll:0,arms:{} };
 }
 
 function shaderProgram(gl) {
@@ -72,24 +73,33 @@ function eyeState(states, blink) {
   return "open";
 }
 
-function selectLayers(model, pose) {
+export function selectLayers(model, pose) {
   const layers = model.layers;
   const eyes = {L:eyeState(model.eyeStates.L,pose.blinkL ?? pose.blink),
                 R:eyeState(model.eyeStates.R,pose.blinkR ?? pose.blink)};
   const mouthState = pose.jaw > .56 ? "wide" : pose.jaw > .13 ? "half" : "closed";
-  const mouth = [mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
+  const mean = (name) => (pose[name+"L"]+pose[name+"R"])/2;
+  const expressiveMouth = pose.round>.39 ? "round" : pose.jaw<.30 && pose.press>.49 ? "press"
+    : pose.jaw<.32 && mean("frown")>.40 ? "frown"
+    : Math.max(pose.smile,mean("smile"))>.56 && pose.jaw<.65 ? "smile" : "";
+  const mouth = [expressiveMouth,mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
     .find(state => model.mouthStates.has(state));
   const visible = [];
   for (const layer of layers) {
     if (!layer.enabled) continue;
     const family = layer.role;
     if (family === "eye") {
-      const actual = eyes[layer.side];
+      const actual = eyes[layer.side] === "open" && pose["wide"+layer.side]>.66
+        && model.eyeStates[layer.side].has("wide") ? "wide" : eyes[layer.side];
       if (layer.state === actual && (actual !== "open" || layer.visible)) visible.push(layer);
     } else if (family === "mouth") {
       if (layer.state === mouth) visible.push(layer);
     } else if (family === "iris") {
       if (eyes[layer.side] === "open" && layer.visible) visible.push(layer);
+    } else if (family === "brow") {
+      const hasAlternate = model.browStates?.[layer.side].has("confused");
+      const alternate = hasAlternate && pose.brow+pose["brow"+layer.side]<-.36;
+      if (alternate ? layer.state==="confused" : layer.visible && layer.state!=="confused") visible.push(layer);
     } else if (layer.visible) visible.push(layer);
   }
   return visible;
@@ -107,29 +117,39 @@ export function presentation(model, pose) {
   const breathY = pose.breath * faceH * .017;
   const headScale = 1 - .105 * pose.yaw * pose.yaw;
   const jawStates = model.mouthStates.size;
-  const {moveTorso,arm} = makeUpperBody(model,pose);
+  const bodyLocked=pose.bodyLocked === true;
+  const {moveTorso,arm} = bodyLocked ? {moveTorso:(x,y)=>[x,y]} : makeUpperBody(model,pose);
   const neckRoot = moveTorso(a.neck.x,a.neck.y);
   const torsoX = neckRoot[0]-a.neck.x, torsoY = neckRoot[1]-a.neck.y;
+  const bodyPoint=(x,y)=>{
+    const weight = smooth((a.torso.y + faceH*.60 - y) / Math.max(faceH*.9, a.torso.y-a.neck.y));
+    return moveTorso(x+yawDistance*.019*weight, y+breathY*.7*weight+pitchDistance*.018*weight);
+  };
   return (layer, x, y) => {
     const role = layer.role, side = layer.side;
     const pin = a[layer.binding?.anchor];
     if (flat.has(role)) {
-      if (role === "decoration") return [x+pose.sway*faceW*.009, y-pose.breath*faceH*.012];
+      if (role === "decoration" && !bodyLocked) return [x+pose.sway*faceW*.009, y-pose.breath*faceH*.012];
       return [x,y];
     }
+    if (bodyLocked && (limb.has(role) || role === "body")) return [x,y];
     if (limb.has(role)) {
       return arm[side] ? arm[side](x,y,role) : moveTorso(x,y);
     }
     if (role === "body") {
-      const weight = smooth((a.torso.y + faceH*.60 - y) / Math.max(faceH*.9, a.torso.y-a.neck.y));
-      return moveTorso(x+yawDistance*.019*weight, y+breathY*.7*weight+pitchDistance*.018*weight);
+      return bodyPoint(x,y);
     }
     const neckWeight = role === "neck" ? 1 - smooth((y-neckTop)/(neckBottom-neckTop)) : 1;
     const depth = role === "iris" ? .125 : role === "glasses" ? .112 : role === "hair" ? .054 : .085;
     const eye = role === "eye" || role === "iris" ? (pin || a["eye_" + side]) : null;
-    if (eye && (role === "iris" || layer.state === "open")) {
+    if (eye && (role === "iris" || layer.state === "open" || layer.state === "wide")) {
       const eyelid = model.eyeStates[side].has("closed") ? .54 : .78;
-      y = eye.y + (y-eye.y) * (1-eyelid*(pose["blink"+side] ?? pose.blink)-.14*pose.smile);
+      const wide = (layer.state === "wide" ? .13 : .53)*pose["wide"+side];
+      const squint = pose["squint"+side]*.30 + .14*Math.max(pose.smile,pose["smile"+side]);
+      const openness = cap(1-eyelid*(pose["blink"+side] ?? pose.blink)+wide-squint,.18,1.63);
+      const radius = Math.max(1,(model.openEyeHeights?.[side] ?? layer.rect[3])*.46);
+      const weight = 1-smooth((Math.abs(y-eye.y)/radius-.42)/.58);
+      y += (y-eye.y)*(openness-1)*weight;
       if (role === "eye" && !model.irisSides?.has(side)) x += pose.gaze*faceW*.010;
     }
     if (role === "iris") {
@@ -138,15 +158,28 @@ export function presentation(model, pose) {
       y += (pitchDistance*.010-pose.gazeY*faceH*.014)*rel;
     }
     if (role === "brow") {
-      y -= faceH*(pose.brow*.021 + pose.smile*.008);
+      const raise=cap(pose.brow+pose["brow"+side],-1,1);
+      const center=layer.rect[0]+layer.rect[2]*.5;
+      const facing=side === "L" ? 1 : -1;
+      const tilt=facing*(x-center)/Math.max(1,layer.rect[2]);
+      const native=layer.state === "confused" ? .58 : 1;
+      y -= faceH*native*(raise*(.046-tilt*.059)+pose.smile*.008);
+      x -= facing*faceW*Math.max(0,-raise)*.012;
     }
     if (role === "mouth") {
       const strength = jawStates > 1 ? .10 : .28;
       const mouth = pin || a.mouth;
-      const corner = smooth(Math.abs(x-mouth.x)/Math.max(layer.rect[2]*.47,1));
-      y = mouth.y + (y-mouth.y)*(1+pose.jaw*strength);
-      y -= pose.smile*corner*faceH*.014;
-      x = mouth.x + (x-mouth.x)*(1-pose.jaw*.05+pose.smile*.065);
+      const lipSide = x<mouth.x ? "L" : "R";
+      const smile = Math.max(pose.smile,pose["smile"+lipSide]);
+      const frown = pose["frown"+lipSide];
+      const nx = Math.abs(x-mouth.x)/Math.max(1,layer.rect[2]*.50);
+      const ny = Math.abs(y-mouth.y)/Math.max(1,layer.rect[3]*.50);
+      const border = (1-smooth((nx-.69)/.31))*(1-smooth((ny-.52)/.48));
+      const corner = smooth(nx/.65)*border;
+      const native = ["round","press","frown","smile"].includes(layer.state) ? .38 : 1;
+      y += (y-mouth.y)*border*(pose.jaw*strength-.29*pose.press+.22*pose.round);
+      y += native*corner*faceH*(frown*.030-smile*.036);
+      x += (x-mouth.x)*border*native*(smile*.22-frown*.08-.37*pose.round-.10*pose.press);
     }
     if (role === "hair") {
       const root = pin || a["hair_" + side];
@@ -171,7 +204,7 @@ export function presentation(model, pose) {
     const moved = [
       x + (turnX-offsetX + yawDistance*depth*perspective)*neckWeight,
       y + (turnY-offsetY + pitchDistance*.072*perspective + yawDistance*offsetX/faceW*.017)*neckWeight
-        + breathY*(.70+.30*neckWeight),
+        + breathY*(bodyLocked ? neckWeight : .70+.30*neckWeight),
     ];
     return role === "neck" ? moveTorso(...moved) : [moved[0]+torsoX,moved[1]+torsoY];
   };
@@ -242,12 +275,17 @@ export class Renderer {
       }
     }
     this.layers = layers;
-    this.model = { ...model, layers, eyeStates: { L: new Set(), R: new Set() }, mouthStates: new Set(), irisSides: new Set() };
+    this.model = { ...model, layers, eyeStates: { L: new Set(), R: new Set() }, mouthStates: new Set(),
+                   irisSides: new Set(), browStates:{ L:new Set(), R:new Set() },openEyeHeights:{} };
     for (const layer of layers) {
       if (!layer.enabled) continue;
       if (layer.role === "eye" && (layer.state !== "open" || layer.visible)) this.model.eyeStates[layer.side].add(layer.state);
+      if (layer.role === "eye" && layer.state === "open" && layer.visible) {
+        this.model.openEyeHeights[layer.side]=Math.max(this.model.openEyeHeights[layer.side] ?? 0,layer.rect[3]);
+      }
       if (layer.role === "iris" && layer.visible) this.model.irisSides.add(layer.side);
       if (layer.role === "mouth") this.model.mouthStates.add(layer.state);
+      if (layer.role === "brow") this.model.browStates[layer.side].add(layer.state);
     }
   }
 
