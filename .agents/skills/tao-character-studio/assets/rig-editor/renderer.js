@@ -1,0 +1,269 @@
+const vertexSource = `#version 300 es
+in vec2 aPosition;
+in vec2 aUV;
+uniform vec2 uResolution;
+out vec2 uv;
+void main(){
+  uv = aUV;
+  gl_Position = vec4(aPosition.x / uResolution.x * 2.0 - 1.0,
+                     1.0 - aPosition.y / uResolution.y * 2.0, 0.0, 1.0);
+}`;
+const fragmentSource = `#version 300 es
+precision mediump float;
+in vec2 uv;
+uniform sampler2D uTexture;
+out vec4 color;
+void main(){ color = texture(uTexture, uv); }`;
+
+export const cap = (n, low, high) => Math.max(low, Math.min(high, n));
+const smooth = (n) => { n = cap(n, 0, 1); return n * n * (3 - 2 * n); };
+const flat = new Set(["background", "credit", "decoration", "unclassified"]);
+
+export function newPose() {
+  return { yaw: 0, pitch: 0, roll: 0, jaw: 0, blink: 0, breath: 0, hair: 0, sway: 0 };
+}
+
+function shaderProgram(gl) {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  return program;
+}
+
+function grid(layer) {
+  const [cols, rows] = layer.mesh;
+  const [x, y, w, h] = layer.rect;
+  const vertices = new Float32Array((rows + 1) * (cols + 1) * 4);
+  const source = new Float32Array(vertices.length / 2);
+  const indices = new Uint16Array(cols * rows * 6);
+  let offset = 0, index = 0;
+  for (let row = 0; row <= rows; row++) {
+    for (let col = 0; col <= cols; col++, offset++) {
+      source[offset*2] = x + w*col/cols;
+      source[offset*2+1] = y + h*row/rows;
+      vertices[offset*4+2] = col/cols;
+      vertices[offset*4+3] = row/rows;
+      if (col < cols && row < rows) {
+        const nextRow = offset + cols + 1;
+        indices.set([offset, offset+1, nextRow, offset+1, nextRow+1, nextRow], index);
+        index += 6;
+      }
+    }
+  }
+  return { vertices, source, indices };
+}
+
+function selectLayers(model, pose) {
+  const layers = model.layers;
+  const eyeState = pose.blink > .78 ? "closed" : pose.blink > .34 ? "half" : "open";
+  const mouthState = pose.jaw > .56 ? "wide" : pose.jaw > .13 ? "half" : "closed";
+  const visible = [];
+  for (const layer of layers) {
+    if (!layer.enabled) continue;
+    const family = layer.role;
+    if (family === "eye") {
+      const actual = model.eyeStates[layer.side].has(eyeState) ? eyeState
+                   : eyeState === "half" && model.eyeStates[layer.side].has("closed") && pose.blink > .58
+                     ? "closed"
+                     : "open";
+      if (layer.state === actual && (actual !== "open" || layer.visible)) visible.push(layer);
+    } else if (family === "mouth") {
+      const actual = [mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
+          .find(state => model.mouthStates.has(state));
+      if (layer.state === actual) visible.push(layer);
+    } else if (family === "iris") {
+      const swapped = (pose.blink > .34 && model.eyeStates[layer.side].has("half"))
+                   || (pose.blink > .58 && model.eyeStates[layer.side].has("closed"));
+      if (!swapped && layer.visible) visible.push(layer);
+    } else if (layer.visible) visible.push(layer);
+  }
+  return visible;
+}
+
+export function presentation(model, pose) {
+  const a = model.anchors;
+  const [faceX, , faceW, faceH] = model.faceRect;
+  const yawDistance = pose.yaw * faceW;
+  const pitchDistance = pose.pitch * faceH;
+  const theta = pose.roll * .11 + pose.yaw * .024;
+  const angleCos = Math.cos(theta), angleSin = Math.sin(theta);
+  const neckBottom = Math.max(a.head.y + faceH*.10, a.neck.y);
+  const neckTop = a.head.y - faceH*.18;
+  const breathY = pose.breath * faceH * .017;
+  const headScale = 1 - .105 * pose.yaw * pose.yaw;
+  const jawStates = model.mouthStates.size;
+  return (layer, x, y) => {
+    const role = layer.role, side = layer.side;
+    const pin = a[layer.binding?.anchor];
+    if (flat.has(role)) {
+      if (role === "decoration") return [x+pose.sway*faceW*.009, y-pose.breath*faceH*.012];
+      return [x,y];
+    }
+    if (role === "body") {
+      const weight = smooth((a.torso.y + faceH*.60 - y) / Math.max(faceH*.9, a.torso.y-a.neck.y));
+      return [x+yawDistance*.019*weight, y+breathY*.7*weight+pitchDistance*.018*weight];
+    }
+    const neckWeight = role === "neck" ? 1 - smooth((y-neckTop)/(neckBottom-neckTop)) : 1;
+    const depth = role === "iris" ? .125 : role === "glasses" ? .112 : role === "hair" ? .054 : .085;
+    const eye = role === "eye" || role === "iris" ? (pin || a["eye_" + side]) : null;
+    if (role === "eye" && layer.state === "open" && !model.eyeStates[side].has("closed")) {
+      y = eye.y + (y-eye.y) * (1-.78*pose.blink);
+    }
+    if (role === "iris") {
+      const rel = 1 - cap(Math.abs(x-eye.x) / Math.max(3,faceW*.19), 0, 1)*.50;
+      x += yawDistance*.027*rel;
+      y += pitchDistance*.010*rel;
+    }
+    if (role === "mouth") {
+      const strength = jawStates > 1 ? .10 : .28;
+      const mouth = pin || a.mouth;
+      y = mouth.y + (y-mouth.y)*(1+pose.jaw*strength);
+      x = mouth.x + (x-mouth.x)*(1-pose.jaw*.05);
+    }
+    if (role === "hair") {
+      const root = pin || a["hair_" + side];
+      const distance = Math.hypot(x-root.x, y-root.y);
+      const flex = smooth(distance / Math.max(faceW*.76, layer.rect[3]*.72));
+      x += pose.hair * faceW * .045 * flex * Math.max(.2, Math.sign(y-root.y));
+      y += pose.hair * faceH * .012 * flex;
+    }
+    if (role === "ear" || role === "earring") {
+      const root = pin || a[role+"_"+side];
+      if (root) {
+        const dx = x-root.x, dy = y-root.y;
+        const angle = pose.hair*(role === "ear" ? .07 : .22);
+        x = root.x + dx*Math.cos(angle) - dy*Math.sin(angle);
+        y = root.y + dx*Math.sin(angle) + dy*Math.cos(angle);
+      }
+    }
+    const offsetX = x-a.head.x, offsetY = y-a.head.y;
+    const turnX = offsetX*headScale*angleCos - offsetY*angleSin;
+    const turnY = offsetX*headScale*angleSin + offsetY*angleCos;
+    const perspective = cap(1-Math.abs(x-(faceX+faceW/2))/Math.max(faceW,1), .34, 1);
+    return [
+      x + (turnX-offsetX + yawDistance*depth*perspective)*neckWeight,
+      y + (turnY-offsetY + pitchDistance*.072*perspective + yawDistance*offsetX/faceW*.017)*neckWeight
+        + breathY*(.70+.30*neckWeight),
+    ];
+  };
+}
+
+export function viewport(model, width, height, close) {
+  const [x, y, w, h] = close ? model.faceRect : model.contentRect;
+  const pad = close ? .31 : .09;
+  const s = Math.min(width / (w*(1+pad*2)), height / (h*(1+pad*2)));
+  return { s, x: (width-w*s)/2-x*s, y: (height-h*s)/2-y*s };
+}
+
+export class Renderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: true });
+    this.ctx = this.gl ? null : canvas.getContext("2d");
+    this.backend = this.gl ? "WebGL2 网格" : "Canvas 2D";
+    this.layers = [];
+    if (this.gl) {
+      const gl = this.gl;
+      this.program = shaderProgram(gl);
+      gl.useProgram(this.program);
+      this.array = gl.createVertexArray();
+      gl.bindVertexArray(this.array);
+      this.vbo = gl.createBuffer();
+      this.ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+      for (const [name, offset] of [["aPosition", 0], ["aUV", 8]]) {
+        const attr = gl.getAttribLocation(this.program, name);
+        gl.enableVertexAttribArray(attr);
+        gl.vertexAttribPointer(attr, 2, gl.FLOAT, false, 16, offset);
+      }
+      this.resolution = gl.getUniformLocation(this.program, "uResolution");
+      gl.uniform1i(gl.getUniformLocation(this.program, "uTexture"), 0);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    }
+  }
+
+  async prepare(model) {
+    const layers = await Promise.all(model.layers.map(async part => {
+      const image = new Image();
+      image.src = part.texture;
+      await image.decode();
+      if (image.naturalWidth !== part.rect[2] || image.naturalHeight !== part.rect[3]) {
+        throw new Error(`图层尺寸不匹配：${part.name}`);
+      }
+      return { ...part, image, ...grid(part) };
+    }));
+    return layers;
+  }
+
+  activate(model, layers) {
+    const gl = this.gl;
+    if (gl) {
+      for (const old of this.layers) gl.deleteTexture(old.gpu);
+      for (const layer of layers) {
+        layer.gpu = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, layer.gpu);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer.image);
+      }
+    }
+    this.layers = layers;
+    this.model = { ...model, layers, eyeStates: { L: new Set(), R: new Set() }, mouthStates: new Set() };
+    for (const layer of layers) {
+      if (!layer.enabled) continue;
+      if (layer.role === "eye" && (layer.state !== "open" || layer.visible)) this.model.eyeStates[layer.side].add(layer.state);
+      if (layer.role === "mouth") this.model.mouthStates.add(layer.state);
+    }
+  }
+
+  draw(pose, view, width, height) {
+    if (!this.model) return [];
+    const bound = presentation(this.model, pose);
+    const layers = selectLayers(this.model, pose);
+    const gl = this.gl;
+    if (gl) {
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(this.program);
+      gl.bindVertexArray(this.array);
+      gl.uniform2f(this.resolution, width, height);
+      gl.activeTexture(gl.TEXTURE0);
+      for (const part of layers) {
+        for (let i = 0, j = 0; i < part.source.length; i += 2, j += 4) {
+          const [x, y] = bound(part, part.source[i], part.source[i+1]);
+          part.vertices[j] = x * view.s + view.x;
+          part.vertices[j+1] = y * view.s + view.y;
+        }
+        gl.bufferData(gl.ARRAY_BUFFER, part.vertices, gl.DYNAMIC_DRAW);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, part.indices, gl.DYNAMIC_DRAW);
+        gl.bindTexture(gl.TEXTURE_2D, part.gpu);
+        gl.drawElements(gl.TRIANGLES, part.indices.length, gl.UNSIGNED_SHORT, 0);
+      }
+    } else {
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.clearRect(0, 0, width, height);
+      for (const part of layers) {
+        const [x, y, w, h] = part.rect;
+        const [x0,y0] = bound(part,x,y), [x1,y1] = bound(part,x+w,y), [x2,y2] = bound(part,x,y+h);
+        this.ctx.setTransform((x1-x0)*view.s/w,(y1-y0)*view.s/w,(x2-x0)*view.s/h,(y2-y0)*view.s/h,
+                              x0*view.s+view.x,y0*view.s+view.y);
+        this.ctx.drawImage(part.image,0,0);
+      }
+    }
+    return layers;
+  }
+}

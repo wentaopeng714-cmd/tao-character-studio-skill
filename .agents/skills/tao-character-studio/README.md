@@ -1,4 +1,4 @@
-# TAO 角色动画工作室 v0.2
+# TAO 角色动画工作室 v0.3
 
 把本文件夹放到项目的 `.agents/skills/`，将角色图片留在同一项目。Antigravity 可以通过内置图像子代理先做一组拆件；有 Gemini API 凭据时可走随包的 Python 入口。Python 工具使用 `requirements.txt` 中的依赖，视频封装另需 FFmpeg 和 ffprobe。
 
@@ -10,6 +10,7 @@
 | [拆件表](references/layer-plan.md) | 基础角色与约 45–50 层精细绑定的拆件、顺序和补绘 |
 | [图像生成](references/image-provider.md) | Antigravity、Gemini API、透明 PNG 与按批验收 |
 | [配准与 PSD](references/registration-and-psd.md) | 画布坐标、层级、透明边和 PSD 读回 |
+| [PSD 自动绑定](references/auto-rig.md) | 导入、锚点拖动、保存并重开，统一的 WebGL2 播放器 |
 | [动作与面捕](references/motion-and-face-tracking.md) | 头颈、嘴型、眼白裁切、发梢和摄像头映射 |
 | [音画与交付](references/audio-video-and-qa.md) | 配音、音量包络、配乐闪避、镜头、字幕和 MP4 |
 | `scripts/` | 图像 API 接入、拆件检查、PSD 打包、离线动作预览和视频封装 |

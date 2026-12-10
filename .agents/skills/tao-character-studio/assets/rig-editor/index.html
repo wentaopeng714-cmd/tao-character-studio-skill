@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TAO 角色绑定台</title><link rel="stylesheet" href="/editor.css">
+</head><body>
+<header class="top"><div class="brand"><span class="stamp" aria-hidden="true">T</span><h1>TAO 角色绑定台</h1></div>
+<div class="file-actions">
+<button id="import" class="button">导入 PSD</button><input id="psd" type="file" accept=".psd,image/vnd.adobe.photoshop" hidden>
+<button id="open" class="button quiet">打开模型</button><input id="rig" type="file" accept=".json,application/json" hidden>
+<button id="save" class="button primary" disabled>保存绑定</button>
+</div></header>
+<main class="layout">
+<section class="stage-column" aria-label="角色预览">
+<div class="stage-bar"><div><h2 id="model-title">导入角色</h2><div id="samples" class="samples" hidden></div></div>
+<div class="stage-actions">
+<button id="crop" class="button small" aria-pressed="false" disabled>面部近景</button>
+<button id="dark" class="button small" aria-pressed="false" disabled>深色背景</button>
+</div></div>
+<div class="stage" id="stage">
+<canvas id="portrait" aria-label="角色画布"></canvas>
+<canvas id="overlay" aria-label="角色锚点，拖动可调整，也可在面板中输入坐标"></canvas>
+<div id="empty" class="empty">
+<span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 42 42" width="42" height="42" fill="none"><path d="M6 29V9h30v20H6Zm0 0 9 5h12l9-5M15 19l6-6 6 6m-6-6v13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+<h3>把分层 PSD 拖到这里</h3><p>按图层名称和透明轮廓自动绑定</p>
+</div></div>
+<div class="stage-foot"><p id="status" role="status">可以打开已有绑定，也可以导入新的分层 PSD。</p><span id="dims"></span></div>
+</section>
+<aside class="inspector" aria-label="绑定编辑">
+<nav class="modes" aria-label="工作模式"><button id="mode-edit" class="mode" aria-pressed="true" disabled>锚点校准</button>
+<button id="mode-play" class="mode" aria-pressed="false" disabled>动作试演</button></nav>
+<section id="anchors-section">
+<div class="inspector-head"><h2>锚点</h2><button id="reset" class="button small quiet" disabled>恢复自动</button></div>
+<p id="anchor-hint" class="hint">拖动画布上的锚点，或直接修改坐标。</p>
+<div id="anchors" class="anchors" aria-describedby="anchor-hint"></div>
+<form id="coordinates" class="coordinates" hidden>
+<label>横向 X<input id="coord-x" type="number" min="0" step="any" required></label>
+<label>纵向 Y<input id="coord-y" type="number" min="0" step="any" required></label>
+<button class="button" type="submit">应用坐标</button>
+</form>
+<label class="mesh-row"><input id="mesh" type="checkbox" disabled> 显示变形网格</label>
+</section>
+<section id="motion-section" hidden>
+<div class="inspector-head"><h2>动作</h2><button id="neutral" class="button small quiet">回到中性</button></div>
+<div class="gestures"><button class="button small" id="look-left">转左</button><button class="button small" id="look-right">转右</button><button class="button small" id="blink">眨眼</button><button class="button small" id="talk">说话</button></div>
+<label class="slider">转头 <output id="yaw-out">0</output><input id="yaw" type="range" min="-100" max="100" value="0"></label>
+<label class="slider">抬头 <output id="pitch-out">0</output><input id="pitch" type="range" min="-100" max="100" value="0"></label>
+<label class="slider">歪头 <output id="roll-out">0</output><input id="roll" type="range" min="-100" max="100" value="0"></label>
+<label class="slider">张嘴 <output id="jaw-out">0</output><input id="jaw" type="range" min="0" max="100" value="0"></label>
+<label class="checkbox-row"><input id="follow" type="checkbox"> 鼠标或手指驱动</label>
+<label class="checkbox-row"><input id="idle" type="checkbox" checked> 呼吸与自动眨眼</label>
+</section>
+<details id="parts" class="parts" hidden><summary>导入检查</summary><div id="diagnostics"></div><ol id="layer-list"></ol></details>
+</aside></main>
+<script type="module" src="/editor.js"></script>
+</body></html>
