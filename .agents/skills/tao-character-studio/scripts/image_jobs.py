@@ -14,7 +14,7 @@ class ImageJobs:
 
     def schedule(self, raw, name, *, body_tracking=False):
         if not self.key:
-            raise ValueError("这台本机播放器尚未配置 Nano Banana 3，不能为新图片拆件。")
+            raise ValueError("当前工作区未提供在线拆件。可导入分层 PSD 或已保存的模型。")
         with self.lock:
             if any(row["status"] == "working" for row in self.jobs.values()):
                 raise RuntimeError("有一张立绘正在生成，请等它完成后再上传。")

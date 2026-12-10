@@ -16,13 +16,13 @@ python3 -m venv .venv
 
 ## 上传一张立绘
 
-在运行服务的环境设置 `GEMINI_API_KEY`，并使用 `.venv/bin/python scripts/serve_rig.py --gemini` 启动。支持单角色 JPG、PNG 和 WebP，边长 128–4096 像素，文件不超过 15 MB。
+支持单角色 JPG、PNG 和 WebP，边长 128–4096 像素，文件不超过 15 MB。当前工作区未提供在线拆件时，可在本地拆件后用「导入 PSD」继续。
 
 1. 点「上传立绘」或把图片拖到舞台，先在本机看到原画。
-2. 点「开始拆件」后，工作台把图片提交到 Google Gemini。它先做三批，依次检查头颈、眼睛开闭和三态口型。默认勾选「同时拆躯干与手臂」，会多用一批分出躯干与可见手臂。每批使用同一张参考画布，调用按 API 计费。复杂遮挡导致手臂批次失败时，导入检查会显示原因，角色仍可用面捕和躯干跟随。
+2. 在线拆件可用时，点「开始拆件」会把图发送给界面显示的服务。它先做三批，依次检查头颈、眼睛开闭和三态口型。默认勾选「同时拆躯干与手臂」，会多用一批分出躯干与可见手臂。每批使用同一张参考画布，调用按 API 计费。复杂遮挡导致手臂批次失败时，导入检查会显示原因，角色仍可用面捕和躯干跟随。
 3. 校验通过后自动进入动作试演。用「看原画」核查角色还原，打开面部近景查看眼、嘴和下颌。锚点可调整后保存。返回为空、比例改变、部件错位或像素差过大时，界面会反馈哪一步失败。
 
-首次试跑可以从正面或轻微侧脸、五官可见的单人立绘开始。复杂遮挡和强侧脸要特别检查还原和回弹。小满、花铃本地样例来自已有分层 PSD。单图入口已用模拟返回测试，Nano Banana 3 的实际出图差异待实测。[Google 原生分层文档](https://aistudio.google.com/docs/image-generation#layer-decomposition)
+首次试跑可从正面或轻微侧脸、五官可见的单人立绘开始。复杂遮挡和纯侧脸应检查遮挡顺序、关节和动作范围。小满、花铃本地样例来自分层 PSD。
 
 ## 开摄像头跟随脸和上半身
 
@@ -50,7 +50,6 @@ PSD 需要有区分清楚的部件。比如 `head_face` / `脸部`、`neck` / `�
 ```bash
 python scripts/bind_psd.py path/to/character.psd --name "角色名" --out path/to/character.tao-rig.json
 python scripts/serve_rig.py --sample "角色 A=path/to/a.psd" --sample "角色 B=path/to/b.psd"
-python scripts/image_to_rig.py path/to/photo.png --out path/to/character.tao-rig.json
 python scripts/pack_psd.py --rig path/to/character.tao-rig.json --out path/to/psd-output
 ```
 

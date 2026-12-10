@@ -261,14 +261,14 @@ def main():
     parser.add_argument("image",type=Path)
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--name")
-    parser.add_argument("--key-env",default="GEMINI_API_KEY")
+    parser.add_argument("--key-env",default="GEMINI_API_KEY",help=argparse.SUPPRESS)
     parser.add_argument("--face-only",action="store_true",help="Skip the fourth, arm decomposition request.")
     args=parser.parse_args()
     if args.out.exists():
         parser.error("请使用尚不存在的输出路径。")
     key=os.environ.get(args.key_env)
     if not key:
-        parser.error(f"请在服务环境设置 {args.key_env}。")
+        parser.error("在线拆件服务当前不可用。可在本地完成拆件后导入 PSD。")
     result=create(args.image.read_bytes(),args.name or args.image.stem,
                   lambda request:submit(request,key),lambda step:print(step,flush=True),
                   body_tracking=not args.face_only)

@@ -242,7 +242,7 @@ async function load(obtain, sample = null, source = "自动绑定完成", play =
     showLayers();
     setMode(!play);
     if (play && !reduced) demo = {name:"greet",elapsed:0};
-    const review = model.report?.armNote ? " · 手臂批次见导入检查"
+    const review = model.report?.armNote ? " · 遮挡与绑定见导入检查"
       : model.report?.reviewRequired ? " · 可对照原画校准锚点" : "";
     announce(`${source} · ${model.layers.length} 层 · ${Object.keys(model.anchors).length} 个锚点${review}`);
   } catch(error) {
@@ -291,7 +291,7 @@ async function chooseImage(file) {
   get("cancel-image").disabled = false;
   get("upload-note").textContent = settings.enabled
     ? "开始会把立绘发送给 Google Nano Banana 3。拆面部使用 3 次请求，加入手臂使用 4 次，按 API 计费。"
-    : "已在本机预览原画。启用 Gemini 后即可拆件。";
+    : "已在本机预览原画。在线拆件当前不可用，可导入拆好的 PSD 或打开绑定模型。";
   announce(`${file.name} · ${settings.enabled ? "等待开始拆件" : "本机原画预览"}`);
 }
 

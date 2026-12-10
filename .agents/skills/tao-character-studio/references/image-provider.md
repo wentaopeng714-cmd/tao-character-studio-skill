@@ -3,7 +3,7 @@
 ## 选择入口
 
 - Antigravity 优先使用内置图像子代理。产物保存在当前项目目录中，记录实际使用的服务及生成方式。能生成透明 PNG 时先打开文件确认真实 alpha，确认代理是否交付了分开的文件。服务说明见 [Antigravity 的 Nano Banana 3 公告](https://antigravity.google/blog/nano-banana-3/)。
-- 用户要求 Python 批处理、可重跑的调用记录，或当前环境没有内置能力时，按授权和凭据使用 [Gemini Interactions API](https://aistudio.google.com/docs/image-generation#layer-decomposition)。官方分层入口是 `v1beta/interactions`，模型 ID 为 `gemini-nano-banana-3`。从环境变量读取密钥。复用旧项目的 `generateContent` 脚本前，先按当前文档更新请求和响应解析。
+- 工作区已接入分层工具且用户要求可复查的调用记录时，可以使用 [Gemini Interactions API](https://aistudio.google.com/docs/image-generation#layer-decomposition)。官方分层入口是 `v1beta/interactions`，模型 ID 为 `gemini-nano-banana-3`。复用旧项目的 `generateContent` 脚本前，先按当前文档更新请求和响应解析。
 - 有透明成品时可直接导入并执行相同的验收。输出说明写明拆件来源。本地从原画提取和补绘的图层按实际方式记载。
 
 ## 小批量试验
@@ -35,4 +35,4 @@ python scripts/nano_banana.py run --image base.png --prompt assets/first-decompo
 python scripts/inspect_layers.py batch parts/raw/hair-face-01 --out parts/checks/hair-face-01
 ```
 
-相同输出已下载时，可用 `import-response --response response.json --expected 4 --out 新目录` 重新提取并验证。单部件用 `--mode isolate`。模型接口会收取服务侧费用；生成超时后查确认前一次状态，再决定是否重新发送。运行时只从指定环境变量取密钥。
+相同输出已下载时，可用 `import-response --response response.json --expected 4 --out 新目录` 重新提取并验证。单部件用 `--mode isolate`。模型接口按服务侧计费。生成超时后先核查前次状态，再决定是否重新提交。

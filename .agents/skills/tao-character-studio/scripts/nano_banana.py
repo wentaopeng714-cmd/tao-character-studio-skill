@@ -122,7 +122,7 @@ def main():
         cmd.add_argument("--thinking", choices=["medium", "high"], default="high")
         if action == "run":
             cmd.add_argument("--out", type=Path, required=True)
-            cmd.add_argument("--key-env", default="GEMINI_API_KEY")
+            cmd.add_argument("--key-env", default="GEMINI_API_KEY", help=argparse.SUPPRESS)
     cmd = actions.add_parser("import-response")
     cmd.add_argument("--response", type=Path, required=True)
     cmd.add_argument("--out", type=Path, required=True)
@@ -139,7 +139,7 @@ def main():
         if args.action == "run":
             key = os.environ.get(args.key_env)
             if not key:
-                raise ValueError(f"Set {args.key_env} before requesting generation.")
+                raise ValueError("The hosted image provider is unavailable in this workspace.")
             args.out.mkdir(parents=True, exist_ok=False)
             dump(args.out / "request-summary.json", context)
             response = submit(payload, key)

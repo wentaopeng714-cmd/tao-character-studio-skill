@@ -180,11 +180,11 @@ def main():
     parser.add_argument("--sample-rig", action="append", default=[], metavar="NAME=FILE.TAO-RIG.JSON")
     for field in ("reference", "audio", "timeline", "envelope"):
         parser.add_argument(f"--sample-{field}", action="append", default=[], metavar="NAME=FILE")
-    parser.add_argument("--gemini",action="store_true",help="Enable paid Nano Banana 3 calls using GEMINI_API_KEY.")
+    parser.add_argument("--gemini",action="store_true",help="Use the hosted image provider for optional decomposition.")
     args = parser.parse_args()
     key = os.environ.get("GEMINI_API_KEY") if args.gemini else None
     if args.gemini and not key:
-        parser.error("--gemini requires GEMINI_API_KEY in this process.")
+        parser.error("The hosted image provider is unavailable in this workspace.")
     samples = {}
     examples = [("psd",spec) for spec in args.sample] + [("rig",spec) for spec in args.sample_rig]
     for index, (source, sample) in enumerate(examples):
