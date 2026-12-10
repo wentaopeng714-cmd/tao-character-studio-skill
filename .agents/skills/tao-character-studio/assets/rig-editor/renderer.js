@@ -20,7 +20,8 @@ const smooth = (n) => { n = cap(n, 0, 1); return n * n * (3 - 2 * n); };
 const flat = new Set(["background", "credit", "decoration", "unclassified"]);
 
 export function newPose() {
-  return { yaw: 0, pitch: 0, roll: 0, jaw: 0, blink: 0, breath: 0, hair: 0, sway: 0 };
+  return { yaw: 0, pitch: 0, roll: 0, jaw: 0, blink: 0, breath: 0, hair: 0, sway: 0,
+           gaze: 0, brow: 0, smile: 0, camera: 0 };
 }
 
 function shaderProgram(gl) {
@@ -61,28 +62,29 @@ function grid(layer) {
   return { vertices, source, indices };
 }
 
+function eyeState(states, blink) {
+  if (blink > (states.has("half") ? .78 : .63) && states.has("closed")) return "closed";
+  if (blink > .34 && states.has("half")) return "half";
+  return "open";
+}
+
 function selectLayers(model, pose) {
   const layers = model.layers;
-  const eyeState = pose.blink > .78 ? "closed" : pose.blink > .34 ? "half" : "open";
+  const eyes = {L:eyeState(model.eyeStates.L,pose.blink), R:eyeState(model.eyeStates.R,pose.blink)};
   const mouthState = pose.jaw > .56 ? "wide" : pose.jaw > .13 ? "half" : "closed";
+  const mouth = [mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
+    .find(state => model.mouthStates.has(state));
   const visible = [];
   for (const layer of layers) {
     if (!layer.enabled) continue;
     const family = layer.role;
     if (family === "eye") {
-      const actual = model.eyeStates[layer.side].has(eyeState) ? eyeState
-                   : eyeState === "half" && model.eyeStates[layer.side].has("closed") && pose.blink > .58
-                     ? "closed"
-                     : "open";
+      const actual = eyes[layer.side];
       if (layer.state === actual && (actual !== "open" || layer.visible)) visible.push(layer);
     } else if (family === "mouth") {
-      const actual = [mouthState, mouthState === "wide" ? "open" : "half", "closed", "open"]
-          .find(state => model.mouthStates.has(state));
-      if (layer.state === actual) visible.push(layer);
+      if (layer.state === mouth) visible.push(layer);
     } else if (family === "iris") {
-      const swapped = (pose.blink > .34 && model.eyeStates[layer.side].has("half"))
-                   || (pose.blink > .58 && model.eyeStates[layer.side].has("closed"));
-      if (!swapped && layer.visible) visible.push(layer);
+      if (eyes[layer.side] === "open" && layer.visible) visible.push(layer);
     } else if (layer.visible) visible.push(layer);
   }
   return visible;
@@ -114,19 +116,26 @@ export function presentation(model, pose) {
     const neckWeight = role === "neck" ? 1 - smooth((y-neckTop)/(neckBottom-neckTop)) : 1;
     const depth = role === "iris" ? .125 : role === "glasses" ? .112 : role === "hair" ? .054 : .085;
     const eye = role === "eye" || role === "iris" ? (pin || a["eye_" + side]) : null;
-    if (role === "eye" && layer.state === "open" && !model.eyeStates[side].has("closed")) {
-      y = eye.y + (y-eye.y) * (1-.78*pose.blink);
+    if (eye && (role === "iris" || layer.state === "open")) {
+      const eyelid = model.eyeStates[side].has("closed") ? .54 : .78;
+      y = eye.y + (y-eye.y) * (1-eyelid*pose.blink-.14*pose.smile);
+      if (role === "eye" && !model.irisSides?.has(side)) x += pose.gaze*faceW*.010;
     }
     if (role === "iris") {
       const rel = 1 - cap(Math.abs(x-eye.x) / Math.max(3,faceW*.19), 0, 1)*.50;
-      x += yawDistance*.027*rel;
+      x += (yawDistance*.027 + pose.gaze*faceW*.030)*rel;
       y += pitchDistance*.010*rel;
+    }
+    if (role === "brow") {
+      y -= faceH*(pose.brow*.021 + pose.smile*.008);
     }
     if (role === "mouth") {
       const strength = jawStates > 1 ? .10 : .28;
       const mouth = pin || a.mouth;
+      const corner = smooth(Math.abs(x-mouth.x)/Math.max(layer.rect[2]*.47,1));
       y = mouth.y + (y-mouth.y)*(1+pose.jaw*strength);
-      x = mouth.x + (x-mouth.x)*(1-pose.jaw*.05);
+      y -= pose.smile*corner*faceH*.014;
+      x = mouth.x + (x-mouth.x)*(1-pose.jaw*.05+pose.smile*.065);
     }
     if (role === "hair") {
       const root = pin || a["hair_" + side];
@@ -221,10 +230,11 @@ export class Renderer {
       }
     }
     this.layers = layers;
-    this.model = { ...model, layers, eyeStates: { L: new Set(), R: new Set() }, mouthStates: new Set() };
+    this.model = { ...model, layers, eyeStates: { L: new Set(), R: new Set() }, mouthStates: new Set(), irisSides: new Set() };
     for (const layer of layers) {
       if (!layer.enabled) continue;
       if (layer.role === "eye" && (layer.state !== "open" || layer.visible)) this.model.eyeStates[layer.side].add(layer.state);
+      if (layer.role === "iris" && layer.visible) this.model.irisSides.add(layer.side);
       if (layer.role === "mouth") this.model.mouthStates.add(layer.state);
     }
   }

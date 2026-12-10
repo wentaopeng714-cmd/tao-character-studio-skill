@@ -271,6 +271,11 @@ def make_rig(source, name):
     if max(width, height) > MAX_DIMENSION or min(width, height) < 1:
         raise ValueError(f"PSD 画布须在 {MAX_DIMENSION}×{MAX_DIMENSION} px 内。")
     parts, skipped, blends = canonical_parts(doc)
+    return bind_parts(name, doc.size, parts, skipped, blends)
+
+
+def bind_parts(name, size, parts, skipped=(), blends=()):
+    width, height = size
     face, anchors = anchor_map(parts)
     for anchor in anchors.values():
         anchor["x"] = max(0, min(width, anchor["x"]))

@@ -4,25 +4,30 @@
 </head><body>
 <header class="top"><div class="brand"><span class="stamp" aria-hidden="true">T</span><h1>TAO 角色绑定台</h1></div>
 <div class="file-actions">
+<button id="upload" class="button primary">上传立绘</button><input id="illustration" type="file" accept=".png,.jpg,.jpeg,.webp" hidden>
 <button id="import" class="button">导入 PSD</button><input id="psd" type="file" accept=".psd,image/vnd.adobe.photoshop" hidden>
 <button id="open" class="button quiet">打开模型</button><input id="rig" type="file" accept=".json,application/json" hidden>
-<button id="save" class="button primary" disabled>保存绑定</button>
+<button id="save" class="button" disabled>保存绑定</button>
 </div></header>
 <main class="layout">
 <section class="stage-column" aria-label="角色预览">
 <div class="stage-bar"><div><h2 id="model-title">导入角色</h2><div id="samples" class="samples" hidden></div></div>
 <div class="stage-actions">
+<button id="compare" class="button small" aria-pressed="false" hidden>看原画</button>
 <button id="crop" class="button small" aria-pressed="false" disabled>面部近景</button>
 <button id="dark" class="button small" aria-pressed="false" disabled>深色背景</button>
 </div></div>
 <div class="stage" id="stage">
 <canvas id="portrait" aria-label="角色画布"></canvas>
 <canvas id="overlay" aria-label="角色锚点，拖动可调整，也可在面板中输入坐标"></canvas>
+<img id="source-preview" class="source-preview" alt="上传的角色原画" hidden>
+<p id="caption" class="caption" hidden></p>
 <div id="empty" class="empty">
 <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 42 42" width="42" height="42" fill="none"><path d="M6 29V9h30v20H6Zm0 0 9 5h12l9-5M15 19l6-6 6 6m-6-6v13" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-<h3>把分层 PSD 拖到这里</h3><p>按图层名称和透明轮廓自动绑定</p>
+<h3>把角色立绘拖到这里</h3><p>支持 JPG、PNG、WebP 和分层 PSD</p>
 </div></div>
-<div class="stage-foot"><p id="status" role="status">可以打开已有绑定，也可以导入新的分层 PSD。</p><span id="dims"></span></div>
+<div id="upload-review" class="upload-review" hidden><p id="upload-note"></p><div class="file-actions"><button id="run-image" class="button primary">开始拆件</button><button id="cancel-image" class="button quiet">返回</button></div></div>
+<div class="stage-foot"><p id="status" role="status">上传一张立绘，或打开已保存的角色。</p><span id="dims"></span></div>
 </section>
 <aside class="inspector" aria-label="绑定编辑">
 <nav class="modes" aria-label="工作模式"><button id="mode-edit" class="mode" aria-pressed="true" disabled>锚点校准</button>
@@ -40,7 +45,9 @@
 </section>
 <section id="motion-section" hidden>
 <div class="inspector-head"><h2>动作</h2><button id="neutral" class="button small quiet">回到中性</button></div>
-<div class="gestures"><button class="button small" id="look-left">转左</button><button class="button small" id="look-right">转右</button><button class="button small" id="blink">眨眼</button><button class="button small" id="talk">说话</button></div>
+<div class="gestures"><button class="button small" id="greet">打招呼</button><button class="button small" id="listen">侧耳听</button><button class="button small" id="laugh">笑一下</button><button class="button small" id="blink">眨眼</button></div>
+<button id="intro" class="button intro" aria-pressed="false" hidden>播放自我介绍</button>
+<audio id="voice" preload="none" hidden></audio>
 <label class="slider">转头 <output id="yaw-out">0</output><input id="yaw" type="range" min="-100" max="100" value="0"></label>
 <label class="slider">抬头 <output id="pitch-out">0</output><input id="pitch" type="range" min="-100" max="100" value="0"></label>
 <label class="slider">歪头 <output id="roll-out">0</output><input id="roll" type="range" min="-100" max="100" value="0"></label>

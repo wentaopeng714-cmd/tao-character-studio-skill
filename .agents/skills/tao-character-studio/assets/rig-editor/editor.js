@@ -1,4 +1,5 @@
 import { Renderer, cap, newPose, viewport } from "/renderer.js";
+import { gestureAt, introAt, idleBlink } from "/performance.js";
 
 const get = id => document.getElementById(id);
 const screen = get("portrait"), overlay = get("overlay"), pen = overlay.getContext("2d");
@@ -9,8 +10,15 @@ const requiredAnchors = ["head", "neck", "torso", "eye_L", "eye_R", "mouth", "ha
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const drafts = new Map();
 const pose = newPose();
+const configReady = fetch("/performance-config.json").then(jsonResponse).catch(error => {
+  announce(`动作配置无法读取 · ${error.message}`, true);
+  return null;
+});
+const imageReady = fetch("/api/image-config").then(jsonResponse).catch(() => ({enabled:false}));
+const voice = get("voice");
 const drag = { key: "", pointer: 0, x: 0, y: 0, fromX: 0, fromY: 0, moved: false };
-let model, frameView, selected = "", loadCounter = 0;
+let model, frameView, selected = "", loadCounter = 0, performance;
+let reference = "", pendingFile, originalURL, imageRunning = false, voiceSample = "", speech, speechReady;
 let edit = true, close = false, elapsed = 0, prevTime = 0, velocity = 0, tail = 0;
 let demo = { name: "", elapsed: 0 }, pointer = null, needsDraw = true;
 
@@ -112,6 +120,11 @@ function showLayers() {
     line.textContent = `${message}（${items.length}） ${items.join("、")}`;
     diagnostic.append(line);
   }
+  if (Number.isFinite(report.neutralFaceDifference)) {
+    const line = document.createElement("p");
+    line.textContent = `中性脸部像素差 ${report.neutralFaceDifference}/255${report.reviewRequired ? " · 请对照原画检查" : ""}`;
+    diagnostic.append(line);
+  }
   get("layer-list").replaceChildren(...model.layers.map(part => {
     const item = document.createElement("li");
     item.textContent = `${part.name} · ${labels[part.role] ?? part.role}`;
@@ -152,6 +165,9 @@ function setMode(isEdit) {
 }
 
 function neutral() {
+  voice.pause();
+  if (voice.readyState) voice.currentTime = 0;
+  get("caption").hidden = true;
   for (const id of controls) {
     get(id).value = "0";
     get(id + "-out").textContent = "0";
@@ -166,8 +182,10 @@ function markSample(id) {
   for (const button of get("samples").children) button.setAttribute("aria-pressed", button.dataset.id === id);
 }
 
-async function load(obtain, sample = "", source = "自动绑定完成") {
+async function load(obtain, sample = null, source = "自动绑定完成", play = false) {
   const ticket = ++loadCounter;
+  clearImage();
+  showOriginal(false);
   announce("正在读取并绑定图层…");
   try {
     const candidate = validateModel(await obtain());
@@ -175,8 +193,22 @@ async function load(obtain, sample = "", source = "自动绑定完成") {
     if (ticket !== loadCounter) return;
     renderer.activate(candidate,textures);
     model = candidate;
-    if (sample) drafts.set(sample,model);
-    markSample(sample);
+    if (sample) drafts.set(sample.id,model);
+    markSample(sample?.id || "");
+    reference = sample?.reference ? `/api/sample-media/${sample.id}/reference` : "";
+    if (typeof model.reference === "string" && model.reference.startsWith("data:image/png;base64,")) {
+      reference = model.reference;
+    }
+    get("compare").hidden = !reference;
+    voice.pause();
+    voice.removeAttribute("src");
+    voice.load();
+    speech = null;
+    voiceSample = sample?.voice ? sample.id : "";
+    speechReady = voiceSample ? Promise.all(["timeline", "envelope"].map(key =>
+      fetch(`/api/sample-media/${voiceSample}/${key}`).then(jsonResponse)
+    )).catch(() => null) : null;
+    get("intro").hidden = !voiceSample;
     get("model-title").textContent = model.name;
     get("dims").textContent = `${model.width} × ${model.height}`;
     get("empty").hidden = true;
@@ -185,8 +217,10 @@ async function load(obtain, sample = "", source = "自动绑定完成") {
     setPressed("crop", false);
     renderAnchors();
     showLayers();
-    setMode(true);
-    announce(`${source} · ${model.layers.length} 层 · ${Object.keys(model.anchors).length} 个锚点 · ${renderer.backend}`);
+    setMode(!play);
+    if (play && !reduced) demo = {name:"greet",elapsed:0};
+    const review = model.report?.reviewRequired ? " · 可对照原画校准锚点" : "";
+    announce(`${source} · ${model.layers.length} 层 · ${Object.keys(model.anchors).length} 个锚点${review}`);
   } catch(error) {
     if (ticket === loadCounter) announce(error.message, true);
   }
@@ -197,6 +231,90 @@ async function jsonResponse(response) {
   if (!response.ok) throw new Error(payload.error || "读取失败。");
   return payload;
 }
+
+function showOriginal(show, url = reference) {
+  const image = get("source-preview");
+  if (show && url) image.src = url;
+  else image.removeAttribute("src");
+  image.hidden = !(show && url);
+  setPressed("compare", show && Boolean(url));
+  get("empty").hidden = Boolean(model || !image.hidden);
+}
+
+function clearImage() {
+  get("upload-review").hidden = true;
+  pendingFile = null;
+  if (originalURL) URL.revokeObjectURL(originalURL);
+  originalURL = null;
+}
+
+async function chooseImage(file) {
+  if (!file || imageRunning) return;
+  if (file.size > 15*1024*1024) {
+    announce("请选择 15 MB 以内的立绘。", true);
+    return;
+  }
+  const ticket = ++loadCounter;
+  clearImage();
+  voice.pause();
+  pendingFile = file;
+  originalURL = URL.createObjectURL(file);
+  showOriginal(true, originalURL);
+  const settings = await imageReady;
+  if (ticket !== loadCounter) return;
+  get("upload-review").hidden = false;
+  get("run-image").disabled = !settings.enabled;
+  get("cancel-image").disabled = false;
+  get("upload-note").textContent = settings.enabled
+    ? "开始后会把立绘发送给 Google Nano Banana 3，最多调用 3 次并按 API 计费。"
+    : "已在本机预览原画。启用 Gemini 后即可拆件。";
+  announce(`${file.name} · ${settings.enabled ? "等待开始拆件" : "本机原画预览"}`);
+}
+
+get("upload").onclick = () => get("illustration").click();
+get("illustration").onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  chooseImage(file);
+};
+get("compare").onclick = () => {
+  if (!pendingFile) showOriginal(get("source-preview").hidden);
+};
+get("cancel-image").onclick = () => {
+  ++loadCounter;
+  clearImage();
+  showOriginal(false);
+  announce(model ? "已返回绑定预览。" : "上传一张立绘，或打开已保存的角色。");
+};
+get("run-image").onclick = async () => {
+  const file = pendingFile;
+  if (!file || imageRunning) return;
+  const ticket = ++loadCounter;
+  imageRunning = get("run-image").disabled = get("cancel-image").disabled = true;
+  try {
+    const {job} = await jsonResponse(await fetch("/api/image-import", {
+      method:"POST", headers:{"Content-Type":"application/octet-stream", "X-File-Name":encodeURIComponent(file.name)}, body:file
+    }));
+    const deadline = Date.now() + 18*60_000;
+    while (Date.now() < deadline) {
+      const result = await jsonResponse(await fetch(`/api/image-jobs/${job}`));
+      if (ticket !== loadCounter) return;
+      if (result.error) throw new Error(result.error);
+      if (result.rig) {
+        await load(async () => result.rig, null, "单图拆件与自动绑定完成", true);
+        return;
+      }
+      announce(result.phase || "正在拆件…");
+      await new Promise(resolve => setTimeout(resolve, 950));
+    }
+    throw new Error("拆件等待超时，请检查本机服务的任务状态。");
+  } catch (error) {
+    if (ticket === loadCounter) announce(error.message, true);
+  } finally {
+    imageRunning = false;
+    get("run-image").disabled = get("cancel-image").disabled = false;
+  }
+};
 
 async function fileIn(file, path) {
   if (!file) return;
@@ -209,7 +327,7 @@ async function fileIn(file, path) {
       method: "POST", headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
       body: file
     })));
-  } else await load(async () => JSON.parse(await file.text()), "", "已恢复保存的绑定");
+  } else await load(async () => JSON.parse(await file.text()), null, "已恢复保存的绑定");
 }
 
 get("import").onclick = () => get("psd").click();
@@ -226,7 +344,9 @@ stage.ondrop = event => {
   event.preventDefault();
   stage.classList.remove("drop");
   const file = event.dataTransfer.files[0];
-  if (file) fileIn(file, file.name.toLowerCase().endsWith(".psd") ? "psd" : "rig");
+  if (!file) return;
+  if (/\.(png|jpe?g|webp)$/i.test(file.name)) chooseImage(file);
+  else fileIn(file, file.name.toLowerCase().endsWith(".psd") ? "psd" : "rig");
 };
 get("save").onclick = () => {
   if (!model) return;
@@ -264,18 +384,43 @@ get("mode-edit").onclick = () => setMode(true);
 get("mode-play").onclick = () => setMode(false);
 get("neutral").onclick = neutral;
 
+function playGesture(name) {
+  if (pendingFile) return;
+  showOriginal(false);
+  neutral();
+  demo = { name, elapsed: 0 };
+}
+for (const name of ["greet", "listen", "laugh", "blink"]) get(name).onclick = () => playGesture(name);
 for (const id of controls) get(id).oninput = () => {
   get(id + "-out").textContent = get(id).value;
+  voice.pause();
   demo = { name: "", elapsed: 0 };
 };
-function setSlider(id, value) {
-  get(id).value = String(value);
-  get(id + "-out").textContent = String(value);
+function introLabel() {
+  setPressed("intro", !voice.paused);
+  get("intro").textContent = voice.paused ? "播放自我介绍" : "暂停自我介绍";
 }
-get("look-left").onclick = () => { neutral(); setSlider("yaw", -75); setSlider("roll", -20); };
-get("look-right").onclick = () => { neutral(); setSlider("yaw", 75); setSlider("roll", 20); };
-get("blink").onclick = () => { demo = { name: "blink", elapsed: 0 }; };
-get("talk").onclick = () => { demo = { name: "talk", elapsed: 0 }; };
+voice.onplay = introLabel;
+voice.onpause = introLabel;
+voice.onended = introLabel;
+get("intro").onclick = async () => {
+  if (pendingFile || !voiceSample) return;
+  if (!voice.paused) { voice.pause(); return; }
+  showOriginal(false);
+  demo = { name:"", elapsed:0 };
+  const ticket = loadCounter;
+  if (!voice.getAttribute("src")) voice.src = `/api/sample-media/${voiceSample}/audio`;
+  try {
+    const [tracks] = await Promise.all([speechReady, voice.play()]);
+    if (ticket !== loadCounter) return;
+    if (!tracks) throw new Error("这一示例的配音时间轴无法读取。");
+    speech = tracks;
+  } catch (error) {
+    if (ticket !== loadCounter) return;
+    voice.pause();
+    announce(error.message, true);
+  }
+};
 
 function screenPoint(event) {
   const rect = overlay.getBoundingClientRect();
@@ -372,26 +517,37 @@ function drawOverlay(layers, view, ratio) {
 function targetPose(dt) {
   elapsed += dt;
   if (edit) return;
-  const lerp = Math.min(1, dt*10);
-  const targetYaw = pointer && get("follow").checked ? pointer[0] : +get("yaw").value / 100;
-  const targetPitch = pointer && get("follow").checked ? pointer[1] : +get("pitch").value / 100;
-  const targetRoll = +get("roll").value / 100;
-  pose.yaw += (targetYaw-pose.yaw)*lerp;
-  pose.pitch += (targetPitch-pose.pitch)*lerp;
-  pose.roll += (targetRoll-pose.roll)*lerp;
-  const idle = get("idle").checked && !reduced;
-  const moving = pose.yaw+pose.roll*.55;
-  velocity += (49*(moving-tail)-12*velocity)*dt;tail += velocity*dt;
-  pose.hair = cap(moving-tail,-1,1);
-  pose.breath = idle ? Math.sin(elapsed*1.67) : 0;
-  pose.sway = idle ? Math.sin(elapsed*1.18) : 0;
   demo.elapsed += dt;
-  const period = elapsed % 4.7;
-  const autoBlink = idle && period > 4.50 ? Math.sin(Math.PI*(period-4.50)/.20) : 0;
-  pose.blink = demo.name === "blink" && demo.elapsed < .32 ? Math.sin(Math.PI*demo.elapsed/.32) : autoBlink;
-  const talk = demo.name === "talk" && demo.elapsed < 2.6
-    ? Math.abs(Math.sin(demo.elapsed*13))*(.43+.49*Math.abs(Math.sin(demo.elapsed*3.5))) : 0;
-  pose.jaw += (Math.max(+get("jaw").value/100,talk)-pose.jaw)*Math.min(1, dt*20);
+  const playing = speech && !voice.paused && !voice.ended;
+  const acting = !performance ? {} : playing ? introAt(performance, ...speech, voice.currentTime)
+    : gestureAt(performance, demo.name, demo.elapsed);
+  const physics = performance?.physics;
+  const smooth = (value,target,response) => value + (target-value)*(1-Math.exp(-dt*response));
+  const following = pointer && get("follow").checked;
+  const targetYaw = following ? pointer[0]*.84 : +get("yaw").value/100 + (acting.yaw ?? 0);
+  const targetPitch = following ? pointer[1]*.72 : +get("pitch").value/100 + (acting.pitch ?? 0);
+  const targetRoll = +get("roll").value/100 + (acting.roll ?? 0);
+  for (const [name,target] of Object.entries({yaw:targetYaw,pitch:targetPitch,roll:targetRoll})) {
+    pose[name] = smooth(pose[name],cap(target,-1,1),physics?.headResponse ?? 13);
+  }
+  pose.gaze = smooth(pose.gaze, following ? pointer[0] : (acting.gaze ?? 0), 26);
+  for (const name of ["brow", "smile", "camera"]) {
+    pose[name] = smooth(pose[name],acting[name] ?? 0,12);
+  }
+  const idle = get("idle").checked && !reduced;
+  const moving = pose.yaw+pose.roll*.66-pose.pitch*.35;
+  velocity += ((physics?.stiffness ?? 46)*(moving-tail)-(physics?.damping ?? 8.8)*velocity)*dt;
+  tail += velocity*dt;
+  pose.hair = cap(moving-tail,-1,1);
+  pose.breath = (idle ? Math.sin(elapsed*1.53) : 0) + (acting.breath ?? 0);
+  pose.sway = idle ? Math.sin(elapsed*1.07) : 0;
+  pose.blink = Math.max(acting.blink ?? 0,idle ? idleBlink(elapsed) : 0);
+  const jaw = Math.max(+get("jaw").value/100,acting.jaw ?? 0);
+  pose.jaw = smooth(pose.jaw,jaw,jaw>pose.jaw ? (physics?.jawAttack ?? 27) : (physics?.jawRelease ?? 18));
+  const caption = get("caption");
+  const line = get("source-preview").hidden ? acting.caption ?? "" : "";
+  if (caption.textContent !== line) caption.textContent = line;
+  caption.hidden = !line;
 }
 
 function render(now) {
@@ -407,6 +563,11 @@ function render(now) {
     if (!edit || needsDraw) {
       targetPose(dt);
       frameView = viewport(model, width, height, close);
+      if (!edit && !reduced && pose.camera) {
+        frameView.s *= 1+pose.camera;
+        frameView.x += (frameView.x-width/2)*pose.camera;
+        frameView.y += (frameView.y-height/2)*pose.camera;
+      }
       const layers = renderer.draw(pose,frameView,width,height);
       drawOverlay(layers,frameView,ratio);
       needsDraw = false;
@@ -418,6 +579,7 @@ requestAnimationFrame(render);
 
 async function browseSamples() {
   try {
+    performance = await configReady;
     const samples = await jsonResponse(await fetch("/api/samples"));
     const section = get("samples");
     for (const sample of samples) {
@@ -426,11 +588,11 @@ async function browseSamples() {
       button.dataset.id = sample.id;
       button.setAttribute("aria-pressed", "false");
       button.textContent = sample.name;
-      button.onclick = () => load(async () => drafts.get(sample.id) || jsonResponse(await fetch(`/api/sample/${sample.id}`)),sample.id, drafts.has(sample.id) ? "已恢复本次校准" : "自动绑定完成");
+      button.onclick = () => load(async () => drafts.get(sample.id) || jsonResponse(await fetch(`/api/sample/${sample.id}`)),sample, drafts.has(sample.id) ? "已恢复本次校准" : "分层 PSD 示例", true);
       section.append(button);
     }
     section.hidden = !samples.length;
-    if (samples.length) section.firstElementChild.click();
+    if (samples.length && !loadCounter) section.firstElementChild.click();
   } catch (err) {
     announce(`示例列表无法读取：${err.message}`, true);
   }
